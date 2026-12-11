@@ -27,6 +27,7 @@ export type RenderTodoTreeItemsProps<TItem extends TodoTreeViewItem> = {
   nodes: TodoTreeNode<TItem>[];
   renderSummary: (item: TItem) => WebNode;
   renderBody: ((item: TItem) => WebNode[]) | null;
+  renderChildren?: (node: TodoTreeNode<TItem>) => WebNode[];
   itemIdPrefix: string;
   itemUi: string;
   childrenClassName: string;
@@ -40,6 +41,7 @@ type RenderTodoTreeItemProps<TItem extends TodoTreeViewItem> = {
   node: TodoTreeNode<TItem>;
   renderSummary: (item: TItem) => WebNode;
   renderBody: ((item: TItem) => WebNode[]) | null;
+  renderChildren?: (node: TodoTreeNode<TItem>) => WebNode[];
   itemIdPrefix: string;
   itemUi: string;
   childrenClassName: string;
@@ -94,6 +96,7 @@ function renderTodoTreeItem<TItem extends TodoTreeViewItem>({
   node,
   renderSummary,
   renderBody,
+  renderChildren,
   itemIdPrefix,
   itemUi,
   childrenClassName,
@@ -135,18 +138,20 @@ function renderTodoTreeItem<TItem extends TodoTreeViewItem>({
                 gap: 'xs' as const,
                 className: childrenClassName,
               },
-              children: renderTodoTreeItems({
-                nodes: node.children,
-                renderSummary,
-                renderBody,
-                itemIdPrefix,
-                itemUi,
-                childrenClassName,
-                defaultExpandedIds,
-                focusedItemId,
-                storyTargetPrefix,
-                reorderIds: null,
-              }),
+              children: renderChildren
+                ? renderChildren(node)
+                : renderTodoTreeItems({
+                    nodes: node.children,
+                    renderSummary,
+                    renderBody,
+                    itemIdPrefix,
+                    itemUi,
+                    childrenClassName,
+                    defaultExpandedIds,
+                    focusedItemId,
+                    storyTargetPrefix,
+                    reorderIds: null,
+                  }),
             },
           ]
         : []),
@@ -158,6 +163,7 @@ export function renderTodoTreeItems<TItem extends TodoTreeViewItem>({
   nodes,
   renderSummary,
   renderBody,
+  renderChildren,
   itemIdPrefix,
   itemUi,
   childrenClassName,
@@ -171,6 +177,7 @@ export function renderTodoTreeItems<TItem extends TodoTreeViewItem>({
       node,
       renderSummary,
       renderBody,
+      renderChildren,
       itemIdPrefix,
       itemUi,
       childrenClassName,

@@ -60,6 +60,15 @@ Create and update operations can be stored as **drafts** so you can review befor
 
 `/todo list` with no argument shows pending and in progress. Use `/todo list done` or `/todo list all` for other views.
 
+Large live web lists return up to 16 rows at a time via the
+[widget fragments API](../../docs/WEB_RENDERER.md#widget-fragment-transport).
+Use **Load more** for the next page and expand a todo to load its subtasks.
+Status filters apply before paging; the text filter searches loaded rows.
+Move choices load when requested. Very large clipboard payloads are excluded
+from paged results: a row can still copy its own text, and the board-copy button
+is available when the full filtered board fits. The drag-to-prioritize view
+keeps the complete root order inline.
+
 ## Plugin data
 
 - **Database:** Plugin uses its own SQLite DB (e.g. `src/plugins/todo/db.sqlite`).

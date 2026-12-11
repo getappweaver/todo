@@ -82,6 +82,7 @@ export function adaptListCommand(
 
     return renderListWeb(representation, {
       prefix: params.prefix,
+      allowFragments: true,
       aiSettings,
       agentDefaults: params.agent.getDefaults(),
       effectiveModel: params.agent.getEffectiveModel({

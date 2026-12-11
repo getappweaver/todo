@@ -1,10 +1,15 @@
 import type { PluginAgentDefaults } from '@src/core/plugin';
 import type { WebRenderContext } from '@src/system/render-context';
+import { registerWebFragment } from '@src/web/fragments';
 import type { WebAction, WebNode, WebNodeRoot } from '@src/web/ui-schema';
 
 import type { TodoAiSettings } from '../../../settings';
 
-import { buildTodoTree, renderTodoTreeItems } from '../../shared/tree-view';
+import {
+  buildTodoTree,
+  renderTodoTreeItems,
+  type TodoTreeNode,
+} from '../../shared/tree-view';
 import { descriptionNodes } from '../../show/renderers/web';
 
 import type { ListItem, ListRepresentation } from '../representation/schema';
@@ -38,6 +43,7 @@ type TodoListWebContext = WebRenderContext & {
   agentDefaults?: PluginAgentDefaults;
   effectiveModel?: string;
   focusedTodoId?: number | null;
+  allowFragments?: boolean;
 };
 
 const TODO_TEXT_STATUS: Record<ListItem['status'], string> = {
@@ -62,6 +68,7 @@ const DEFAULT_TODO_LIST_FILTER_STATUSES: TodoListFilterStatus[] = [
 ];
 
 const STATUS_FILTER_REVEAL_ID = 'todo-list-status-filter';
+const AI_PROMPT_COLLAPSED_TOGGLE_KEY = 'todo-ai-prompt-collapsed';
 const ROOT_ADD_REVEAL_ID = 'todo-inline-add-root';
 const SKIP_PRIORITIZE_REFRESH_OPTION = '__storySkipPrioritizeRefresh';
 
@@ -212,6 +219,57 @@ const todoListStylesheet = {
       padding: 0.65rem;
       border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
       background: color-mix(in srgb, var(--color-surface-alt) 94%, var(--color-warning) 6%);
+    }
+    .web-row.todo-ai-prompt-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      width: 100%;
+      background: transparent;
+      padding: 0;
+    }
+    .web-stack.todo-ai-prompt-body {
+      gap: 0.35rem;
+    }
+    .web-button.web-button--link.todo-ai-prompt-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.35rem;
+      min-width: 1.35rem;
+      height: 1.35rem;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--color-text-muted);
+      text-decoration: none;
+      font-size: 0;
+      box-shadow: none;
+    }
+    .web-button.web-button--link.todo-ai-prompt-toggle:hover,
+    .web-button.web-button--link.todo-ai-prompt-toggle:focus-visible {
+      background: color-mix(in srgb, var(--color-text) 10%, transparent);
+      color: var(--color-text);
+    }
+    .web-button.web-button--link.todo-ai-prompt-toggle::before {
+      content: '';
+      display: block;
+      width: 1rem;
+      height: 1rem;
+      background: currentColor;
+    }
+    .web-button.web-button--link.todo-ai-prompt-toggle.card-head-minimize::before {
+      mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M7 18h10' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='butt'/%3E%3C/svg%3E")
+        center / contain no-repeat;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M7 18h10' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='butt'/%3E%3C/svg%3E")
+        center / contain no-repeat;
+    }
+    .web-button.web-button--link.todo-ai-prompt-toggle.card-head-expand::before {
+      mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='5' y='5' width='14' height='14' fill='none' stroke='%23000' stroke-width='2.25'/%3E%3C/svg%3E")
+        center / contain no-repeat;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='5' y='5' width='14' height='14' fill='none' stroke='%23000' stroke-width='2.25'/%3E%3C/svg%3E")
+        center / contain no-repeat;
     }
 
     .web-stack.todo-status-filter-panel {
@@ -776,6 +834,32 @@ function aiIncludeOption(props: {
   };
 }
 
+/** Builds the transparent minimize/expand chrome button for the Edit with AI panel. */
+function aiPromptToggleButton(props: { mode: 'minimize' | 'expand' }): WebNode {
+  const isMinimize = props.mode === 'minimize';
+
+  return {
+    type: 'element',
+    tag: 'button',
+    props: {
+      label: '',
+      className: `web-button--link todo-ai-prompt-toggle card-head-chrome-btn ${
+        isMinimize ? 'card-head-minimize' : 'card-head-expand'
+      }`,
+      ariaLabel: isMinimize ? 'Minimize Edit with AI' : 'Expand Edit with AI',
+      title: isMinimize ? 'Minimize' : 'Expand',
+      ...(isMinimize
+        ? { hiddenWhenToggleKey: AI_PROMPT_COLLAPSED_TOGGLE_KEY }
+        : { visibleWhenToggleKey: AI_PROMPT_COLLAPSED_TOGGLE_KEY }),
+      action: {
+        type: 'clientAction',
+        action: 'web.toggle',
+        payload: { key: AI_PROMPT_COLLAPSED_TOGGLE_KEY },
+      },
+    },
+  };
+}
+
 /** Generic `form` + `textField` + `button` (submit); `WebAction` is merged with FormData on the client. */
 function buildListAiCommandForm(
   representation: ListRepresentation,
@@ -845,74 +929,97 @@ function buildListAiCommandForm(
     children: [
       {
         type: 'element',
-        tag: 'text',
-        props: { className: 'todo-status-filter-label' },
-        children: [{ type: 'text', value: 'Edit with AI' }],
-      },
-      {
-        type: 'element',
         tag: 'row',
-        props: { gap: 'xs', itemAlign: 'center' },
-        children: [
-          {
-            type: 'text',
-            value: `Backend ${backend}, Source ${source}, Model ${model}`,
-          },
-          linkButton('Manage', todoSettingsAction(command)),
-        ],
-      },
-      aiIncludeOption({
-        name: 'include_user_instructions',
-        checked: settings.includeUserInstructions,
-        linkLabel: 'Todo User Instructions',
-        action: todoSettingsAction(command),
-        suffix: settings.userInstructions ? null : '(empty)',
-      }),
-      {
-        type: 'element',
-        tag: 'textArea',
         props: {
-          formFieldName: 'prompt',
-          inputPlaceholder:
-            'Add or edit items using a prompt like "Add items from the file.md"',
-          maxRows: 4,
-          storyTargetId: 'todo-ai-prompt-text',
+          className: 'todo-ai-prompt-header',
+          itemAlign: 'center',
         },
-      },
-      aiIncludeOption({
-        name: 'runtime_context',
-        checked: settings.runtimeContext,
-        linkLabel: 'Runtime Context',
-        action: aiConfigurationAction(),
-        suffix: null,
-      }),
-      aiIncludeOption({
-        name: 'workspace_instructions',
-        checked: settings.workspaceInstructions,
-        linkLabel: 'Workspace Instructions',
-        action: aiConfigurationAction(),
-        suffix: null,
-      }),
-      aiIncludeOption({
-        name: 'agents_instructions',
-        checked: settings.agentsInstructions,
-        linkLabel: 'AGENTS.md Instructions',
-        action: aiConfigurationAction(),
-        suffix: null,
-      }),
-      {
-        type: 'element',
-        tag: 'row',
-        props: { className: 'web-form__actions' },
         children: [
           {
             type: 'element',
-            tag: 'button',
+            tag: 'text',
+            props: { className: 'todo-status-filter-label' },
+            children: [{ type: 'text', value: 'Edit with AI' }],
+          },
+          aiPromptToggleButton({ mode: 'minimize' }),
+          aiPromptToggleButton({ mode: 'expand' }),
+        ],
+      },
+      {
+        type: 'element',
+        tag: 'stack',
+        props: {
+          gap: 'xs',
+          className: 'todo-ai-prompt-body',
+          hiddenWhenToggleKey: AI_PROMPT_COLLAPSED_TOGGLE_KEY,
+        },
+        children: [
+          {
+            type: 'element',
+            tag: 'row',
+            props: { gap: 'xs', itemAlign: 'center' },
+            children: [
+              {
+                type: 'text',
+                value: `Backend ${backend}, Source ${source}, Model ${model}`,
+              },
+              linkButton('Manage', todoSettingsAction(command)),
+            ],
+          },
+          aiIncludeOption({
+            name: 'include_user_instructions',
+            checked: settings.includeUserInstructions,
+            linkLabel: 'Todo User Instructions',
+            action: todoSettingsAction(command),
+            suffix: settings.userInstructions ? null : '(empty)',
+          }),
+          {
+            type: 'element',
+            tag: 'textArea',
             props: {
-              label: 'Run AI',
-              htmlType: 'submit',
-              storyTargetId: 'todo-ai-prompt-submit',
+              formFieldName: 'prompt',
+              inputPlaceholder:
+                'Add or edit items using a prompt like "Add items from the file.md"',
+              maxRows: 4,
+              storyTargetId: 'todo-ai-prompt-text',
             },
+          },
+          aiIncludeOption({
+            name: 'runtime_context',
+            checked: settings.runtimeContext,
+            linkLabel: 'Runtime Context',
+            action: aiConfigurationAction(),
+            suffix: null,
+          }),
+          aiIncludeOption({
+            name: 'workspace_instructions',
+            checked: settings.workspaceInstructions,
+            linkLabel: 'Workspace Instructions',
+            action: aiConfigurationAction(),
+            suffix: null,
+          }),
+          aiIncludeOption({
+            name: 'agents_instructions',
+            checked: settings.agentsInstructions,
+            linkLabel: 'AGENTS.md Instructions',
+            action: aiConfigurationAction(),
+            suffix: null,
+          }),
+          {
+            type: 'element',
+            tag: 'row',
+            props: { className: 'web-form__actions' },
+            children: [
+              {
+                type: 'element',
+                tag: 'button',
+                props: {
+                  label: 'Run AI',
+                  htmlType: 'submit',
+                  storyTargetId: 'todo-ai-prompt-submit',
+                },
+              },
+            ],
           },
         ],
       },
@@ -1185,9 +1292,9 @@ function buildInlineTodoUpdateForm({
 function buildInlineTodoMoveForm(
   representation: ListRepresentation,
   item: ListItem,
+  destinations: MoveDestinationChoices | null,
 ): WebNode {
   const revealId = inlineMoveRevealId(item.id);
-  const destinations = moveDestinationChoices(representation, item);
 
   return {
     type: 'element',
@@ -1212,15 +1319,21 @@ function buildInlineTodoMoveForm(
         type: 'element',
         tag: 'text',
         props: { tone: 'muted', size: 'sm' },
-        children: [{ type: 'text', value: `Move #${item.id} under:` }],
+        children: [
+          {
+            type: 'text',
+            value: destinations
+              ? `Move #${item.id} under:`
+              : `Move #${item.id} under todo ID (leave blank for top level):`,
+          },
+        ],
       },
       {
         type: 'element',
-        tag: 'select',
+        tag: destinations ? 'select' : 'textField',
         props: {
           formFieldName: 'under',
-          choices: destinations.choices,
-          choiceLabels: destinations.choiceLabels,
+          ...(destinations ?? {}),
           value: item.parentId === null ? '' : String(item.parentId),
           autoFocus: true,
         },
@@ -1626,10 +1739,15 @@ function visibleTodoBoardText(representation: ListRepresentation): string {
 function renderTodoRowActionsMenu(
   representation: ListRepresentation,
   item: ListItem,
+  paged: boolean,
 ): WebNode {
   const addChildRevealId = inlineAddRevealId(item.id, 'child');
   const addSiblingRevealId = inlineAddRevealId(item.id, 'sibling');
   const treeItemId = `todo-tree-item-${item.id}`;
+  const subtreeText = todoItemVisibleSubtreeText(representation, item);
+
+  const copySubtree =
+    !paged || Buffer.byteLength(subtreeText) <= TODO_COPY_BYTES;
 
   return {
     type: 'element',
@@ -1687,9 +1805,11 @@ function renderTodoRowActionsMenu(
         type: 'element',
         tag: 'menuItem',
         props: {
-          label: 'Copy as text',
+          label: copySubtree ? 'Copy as text' : 'Copy this todo as text',
           action: copyToClipboardAction(
-            todoItemVisibleSubtreeText(representation, item),
+            copySubtree
+              ? subtreeText
+              : `${TODO_TEXT_STATUS[item.status]} ${item.text} #${item.id}`,
           ),
         },
       },
@@ -1739,6 +1859,7 @@ function renderTodoRowActionsMenu(
 function renderTodoItemRow(
   representation: ListRepresentation,
   item: ListItem,
+  paged: boolean,
 ): WebNode {
   const title = `${item.isPriorityWinner ? '🏆 ' : ''}${item.text}`;
 
@@ -1885,7 +2006,7 @@ function renderTodoItemRow(
         props: { className: 'todo-item-content' },
         children: mainChildren,
       },
-      renderTodoRowActionsMenu(representation, item),
+      renderTodoRowActionsMenu(representation, item, paged),
     ],
   };
 }
@@ -1893,13 +2014,15 @@ function renderTodoItemRow(
 function renderTreeItemSummary(
   representation: ListRepresentation,
   item: ListItem,
+  paged: boolean,
 ): WebNode {
-  return renderTodoItemRow(representation, item);
+  return renderTodoItemRow(representation, item, paged);
 }
 
 function renderTreeItemBody(
   representation: ListRepresentation,
   item: ListItem,
+  paged: boolean,
 ): WebNode[] {
   return [
     buildInlineTodoAddForm({
@@ -1915,13 +2038,39 @@ function renderTreeItemBody(
       placeholder: 'New sibling todo',
     }),
     buildInlineTodoUpdateForm({ representation, item }),
-    buildInlineTodoMoveForm(representation, item),
+    paged
+      ? todoFragment({
+          label: 'Load move form',
+          autoLoad: true,
+          revealId: inlineMoveRevealId(item.id),
+          read: (signal) => {
+            signal.throwIfAborted();
+
+            const form = buildInlineTodoMoveForm(
+              representation,
+              item,
+              moveDestinationChoices(representation, item),
+            );
+
+            return [
+              nodeBytes(form) <= TODO_PAGE_BYTES
+                ? form
+                : buildInlineTodoMoveForm(representation, item, null),
+            ];
+          },
+        })
+      : buildInlineTodoMoveForm(
+          representation,
+          item,
+          moveDestinationChoices(representation, item),
+        ),
   ];
 }
 
 function renderFlatTodoItem(
   representation: ListRepresentation,
   item: ListItem,
+  paged: boolean,
 ): WebNode {
   return {
     type: 'element',
@@ -1930,23 +2079,177 @@ function renderFlatTodoItem(
       gap: 'xs',
     },
     children: [
-      renderTodoItemRow(representation, item),
-      buildInlineTodoAddForm({
-        representation,
-        revealId: inlineAddRevealId(item.id, 'child'),
-        underParentId: item.id,
-        placeholder: 'New child todo',
-      }),
-      buildInlineTodoAddForm({
-        representation,
-        revealId: inlineAddRevealId(item.id, 'sibling'),
-        underParentId: item.parentId,
-        placeholder: 'New sibling todo',
-      }),
-      buildInlineTodoUpdateForm({ representation, item }),
-      buildInlineTodoMoveForm(representation, item),
+      renderTodoItemRow(representation, item, paged),
+      ...renderTreeItemBody(representation, item, paged),
     ],
   };
+}
+
+const TODO_PAGE_ROWS = 16;
+const TODO_PAGE_BYTES = 96 * 1024;
+const TODO_COPY_BYTES = 32 * 1024;
+
+function nodeBytes(node: WebNode): number {
+  return Buffer.byteLength(JSON.stringify(node));
+}
+
+function todoFragment(props: {
+  label: string;
+  autoLoad: boolean;
+  revealId: string | null;
+  read: (signal: AbortSignal) => WebNode[];
+}): WebNode {
+  return {
+    type: 'element',
+    tag: 'fragment',
+    props: {
+      fragmentId: registerWebFragment((signal) => ({
+        nodes: props.read(signal),
+      })),
+      label: props.label,
+      ...(props.autoLoad ? { fragmentAutoLoad: true } : {}),
+      ...(props.revealId
+        ? { revealId: props.revealId, hiddenUntilRevealed: true }
+        : {}),
+    },
+  };
+}
+
+type TodoPageRequest<T> = {
+  rows: T[];
+  index: number;
+  render: (row: T) => WebNode;
+  fallback: (row: T) => WebNode;
+  signal: AbortSignal | null;
+};
+
+function renderTodoPage<T>({
+  rows,
+  index,
+  render,
+  fallback,
+  signal,
+}: TodoPageRequest<T>): WebNode[] {
+  const nodes: WebNode[] = [];
+  let bytes = 0;
+
+  while (index < rows.length && nodes.length < TODO_PAGE_ROWS) {
+    signal?.throwIfAborted();
+    const row = rows[index];
+    let node = render(row);
+    let size = nodeBytes(node) + 1;
+
+    if (size > TODO_PAGE_BYTES) {
+      node = fallback(row);
+      size = nodeBytes(node) + 1;
+    }
+
+    if (bytes + size > TODO_PAGE_BYTES && nodes.length > 0) {
+      break;
+    }
+
+    nodes.push(node);
+    bytes += size;
+    index++;
+  }
+
+  if (index < rows.length) {
+    nodes.push(
+      todoFragment({
+        label: 'Load more',
+        autoLoad: false,
+        revealId: null,
+        read: (signal) =>
+          renderTodoPage({ rows, index, render, fallback, signal }),
+      }),
+    );
+  }
+
+  return nodes;
+}
+
+function oversizedTodoRow(
+  representation: ListRepresentation,
+  item: ListItem,
+): WebNode {
+  return linkButton(
+    `Open todo #${item.id} (too large for list)`,
+    todoDetailsAction(representation, item),
+  );
+}
+
+function renderTodoTreePage(props: {
+  representation: ListRepresentation;
+  tree: TodoTreeNode<ListItem>[];
+  focusedTodoId: number | null;
+}): WebNode[] {
+  const { representation, tree, focusedTodoId } = props;
+  const expanded = new Set<number>();
+
+  const itemsById = new Map(
+    representation.data.items.map((item) => [item.id, item]),
+  );
+
+  let parent =
+    focusedTodoId === null
+      ? null
+      : (itemsById.get(focusedTodoId)?.parentId ?? null);
+
+  while (parent !== null && !expanded.has(parent)) {
+    expanded.add(parent);
+    parent = itemsById.get(parent)?.parentId ?? null;
+  }
+
+  const renderTreeRow = (
+    node: TodoTreeNode<ListItem>,
+    minimal: boolean,
+  ): WebNode =>
+    renderTodoTreeItems({
+      nodes: [node],
+      renderSummary: (item) =>
+        minimal
+          ? oversizedTodoRow(representation, item)
+          : renderTreeItemSummary(representation, item, true),
+      renderBody: minimal
+        ? null
+        : (item) => renderTreeItemBody(representation, item, true),
+      renderChildren: ({ children }) => [
+        todoFragment({
+          label: 'Load subtasks',
+          autoLoad: true,
+          revealId: null,
+          read: (signal) => page(children, signal),
+        }),
+      ],
+      itemIdPrefix: 'todo-tree-item-',
+      itemUi: 'todo-tree-item',
+      childrenClassName: 'todo-tree-children',
+      defaultExpandedIds: expanded,
+      focusedItemId: focusedTodoId,
+      storyTargetPrefix: 'todo-tree-toggle-',
+      reorderIds: null,
+    })[0];
+
+  const page = (
+    rows: TodoTreeNode<ListItem>[],
+    signal: AbortSignal | null,
+  ): WebNode[] =>
+    renderTodoPage({
+      rows,
+      index: 0,
+      render: (row) => renderTreeRow(row, false),
+      fallback: (row) =>
+        renderTreeRow(
+          {
+            ...row,
+            item: { ...row.item, text: `#${row.item.id}`, description: null },
+          },
+          true,
+        ),
+      signal,
+    });
+
+  return page(tree, null);
 }
 
 export function renderListWeb(
@@ -1954,6 +2257,11 @@ export function renderListWeb(
   context: TodoListWebContext,
 ): WebNodeRoot {
   const treeChildren: WebNode[] = [];
+
+  const paged =
+    context.allowFragments === true &&
+    !representation.data.prioritizing &&
+    representation.data.items.length > TODO_PAGE_ROWS;
 
   if (representation.data.scope) {
     treeChildren.push(
@@ -1993,6 +2301,11 @@ export function renderListWeb(
         representation.data.scope === null &&
         representation.data.activeRootIds.length > 1;
 
+      const boardText = visibleTodoBoardText(representation);
+
+      const canCopyBoard =
+        !paged || Buffer.byteLength(boardText) <= TODO_COPY_BYTES;
+
       treeChildren.push({
         type: 'element',
         tag: 'tree',
@@ -2001,7 +2314,7 @@ export function renderListWeb(
           ui: 'todo-tree',
           filterable: true,
           filterIndexKey: `todo-tree:${representation.data.scope?.rootId ?? 'root'}:${representation.data.items.length}`,
-          filterPlaceholder: 'Filter todos',
+          filterPlaceholder: paged ? 'Filter loaded todos' : 'Filter todos',
           toolbarActions: [
             {
               label: 'Show items',
@@ -2009,13 +2322,15 @@ export function renderListWeb(
               action: toggleRevealAction(STATUS_FILTER_REVEAL_ID),
               storyTargetId: 'todo-list-filter-toggle',
             },
-            {
-              label: 'Copy visible board',
-              icon: 'copy',
-              action: copyToClipboardAction(
-                visibleTodoBoardText(representation),
-              ),
-            },
+            ...(canCopyBoard
+              ? [
+                  {
+                    label: 'Copy visible board',
+                    icon: 'copy' as const,
+                    action: copyToClipboardAction(boardText),
+                  },
+                ]
+              : []),
           ],
           ...(canReorderRoots
             ? {
@@ -2038,24 +2353,32 @@ export function renderListWeb(
               }
             : {}),
         },
-        children: renderTodoTreeItems({
-          nodes: tree,
-          renderSummary: (item) => renderTreeItemSummary(representation, item),
-          renderBody: (item) => renderTreeItemBody(representation, item),
-          itemIdPrefix: 'todo-tree-item-',
-          itemUi: 'todo-tree-item',
-          childrenClassName: 'todo-tree-children',
-          defaultExpandedIds: new Set(
-            representation.data.items
-              .map((it) => it.parentId)
-              .filter((p): p is number => p !== null),
-          ),
-          focusedItemId: context.focusedTodoId ?? null,
-          storyTargetPrefix: 'todo-tree-toggle-',
-          reorderIds: canReorderRoots
-            ? new Set(representation.data.activeRootIds)
-            : null,
-        }),
+        children: paged
+          ? renderTodoTreePage({
+              representation,
+              tree,
+              focusedTodoId: context.focusedTodoId ?? null,
+            })
+          : renderTodoTreeItems({
+              nodes: tree,
+              renderSummary: (item) =>
+                renderTreeItemSummary(representation, item, false),
+              renderBody: (item) =>
+                renderTreeItemBody(representation, item, false),
+              itemIdPrefix: 'todo-tree-item-',
+              itemUi: 'todo-tree-item',
+              childrenClassName: 'todo-tree-children',
+              defaultExpandedIds: new Set(
+                representation.data.items
+                  .map((it) => it.parentId)
+                  .filter((p): p is number => p !== null),
+              ),
+              focusedItemId: context.focusedTodoId ?? null,
+              storyTargetPrefix: 'todo-tree-toggle-',
+              reorderIds: canReorderRoots
+                ? new Set(representation.data.activeRootIds)
+                : null,
+            }),
       });
     }
   } else {
@@ -2068,9 +2391,18 @@ export function renderListWeb(
             props: {
               gap: 'xs',
             },
-            children: representation.data.items.map((item) =>
-              renderFlatTodoItem(representation, item),
-            ),
+            children: paged
+              ? renderTodoPage({
+                  rows: representation.data.items,
+                  index: 0,
+                  render: (item) =>
+                    renderFlatTodoItem(representation, item, true),
+                  fallback: (item) => oversizedTodoRow(representation, item),
+                  signal: null,
+                })
+              : representation.data.items.map((item) =>
+                  renderFlatTodoItem(representation, item, false),
+                ),
           },
     );
   }
