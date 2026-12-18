@@ -4,9 +4,13 @@ All notable changes for each version are listed under the corresponding `v*.*.*`
 Tags and this file are updated by the post-commit hook when you commit with `--patch`, `--minor`, or `--major` (see CONTRIBUTING.md).
 You can also run `bun run release:changelog` to rewrite this file from tags.
 
+## [v7.2.0] - 2026-12-18
+
+- feat: replace chat duels with manual priority and live branch refresh (090e707)
+
 ## [v7.1.0] - 2026-12-18
 
-- feat: honor Todo attachment modes for agent changes (607ffe1)
+- feat: honor Todo attachment modes for agent changes (13ea006)
 
 ## [v7.0.0] - 2026-12-11
 

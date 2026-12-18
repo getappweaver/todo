@@ -23,9 +23,17 @@ export const addDefinition = (
       flag: '--under',
       kind: 'integer',
     },
+    {
+      name: 'status',
+      summary: 'Initial status: pending, in_progress, or done.',
+      flag: '--status',
+      kind: 'string',
+      choices: ['pending', 'in_progress', 'done'],
+    },
   ],
   examples: [
     `${prefix}${alias} add buy oat milk`,
     `${prefix}${alias} add draft release notes --under 12`,
+    `${prefix}${alias} add write changelog --status in_progress`,
   ],
 });

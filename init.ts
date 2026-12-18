@@ -79,7 +79,7 @@ export const TodoPlugin: BotPlugin = {
     TodoPluginDb = openDb();
   },
   helpText: (alias: string, prefix: string) => [
-    `Todos: nested tasks with pairwise ranking (duel) and status (pending, in progress, done). Use ${prefix}${alias} ai for natural-language drafts (accept/decline/revise); use ${prefix}${alias} add, duel, current, next, and update for direct control.`,
+    `Todos: nested tasks with branch winners and status (pending, in progress, done). Use ${prefix}${alias} ai for natural-language drafts (accept/decline/revise); use ${prefix}${alias} add, pick (web), current, next, and update for direct control.`,
     '',
     `${prefix}${alias} help [subcommand]            — command help`,
     ...getTodoHelpLines(prefix, alias),

@@ -110,6 +110,7 @@ function renderTodoTreeItem<TItem extends TodoTreeViewItem>({
   return {
     type: 'element',
     tag: 'treeItem',
+    renderKey: `${itemIdPrefix}${item.id}`,
     props: {
       id: `${itemIdPrefix}${item.id}`,
       ui: itemUi,

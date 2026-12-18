@@ -1,5 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
+import { moveSibling } from '../../db/sibling-order';
+
 import { getTodo, moveTodo } from './db';
 
 function parseOptionalInteger(value: unknown): number | null {
@@ -23,11 +25,72 @@ export function handleMoveCommand(params: {
 }): MoveCommandResult {
   const id = parseOptionalInteger(params.arguments.id);
   const newParentId = parseOptionalInteger(params.options.under);
+  const up = params.options.up === true;
+  const down = params.options.down === true;
 
   if (id === null) {
     return {
       type: 'error',
-      message: `Usage: ${params.prefix}${params.alias} move <id> [--under <under>]`,
+      message: `Usage: ${params.prefix}${params.alias} move <id> [--under <under>] [--up|--down]`,
+    };
+  }
+
+  if ((up || down) && newParentId !== null) {
+    return {
+      type: 'error',
+      message:
+        'Use either --under to change parent or --up/--down to reorder among siblings, not both.',
+    };
+  }
+
+  if (up && down) {
+    return {
+      type: 'error',
+      message: 'Use only one of --up or --down.',
+    };
+  }
+
+  if (up || down) {
+    const direction = up ? 'up' : 'down';
+    const result = moveSibling({ db: params.db, id, direction });
+
+    if (!result.ok) {
+      switch (result.reason) {
+        case 'not_found':
+          return { type: 'error', message: `Todo not found: #${id}` };
+        case 'not_active':
+          return {
+            type: 'error',
+            message: `Only active todos can be reordered. #${id} is done.`,
+          };
+        case 'at_boundary':
+          return {
+            type: 'success',
+            message: `Todo #${id} is already ${direction === 'up' ? 'first' : 'last'} among its active siblings.`,
+            item: getTodo(params.db, id) ?? undefined,
+          };
+        case 'pinned_winner':
+          return {
+            type: 'error',
+            message: `Todo #${id} is the branch winner and stays first among its siblings.`,
+          };
+        case 'below_winner':
+          return {
+            type: 'error',
+            message: `Cannot move #${id} above branch winner #${result.pinnedId}.`,
+          };
+      }
+    }
+
+    const where =
+      result.parentId === null
+        ? 'top level'
+        : `under #${result.parentId} "${getTodo(params.db, result.parentId)?.todo ?? '?'}"`;
+
+    return {
+      type: 'success',
+      message: `Moved #${id} ${direction} among active siblings at ${where}.`,
+      item: result.todo,
     };
   }
 

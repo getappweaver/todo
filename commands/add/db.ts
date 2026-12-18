@@ -4,12 +4,13 @@ import {
   createTodo as createTodoByInput,
   getTodo as getTodoById,
 } from '../../db/todos';
-import type { Todo } from '../../types/todos';
+import type { Todo, TodoStatus } from '../../types/todos';
 
 export function createTodo(params: {
   db: Database;
   text: string;
   parentId: number | null;
+  status: TodoStatus;
 }): Todo {
   return createTodoByInput(
     params.db,
@@ -18,6 +19,7 @@ export function createTodo(params: {
       parent_id: params.parentId,
       description: null,
       tags: null,
+      status: params.status,
     },
     'dm',
   );

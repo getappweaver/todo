@@ -1,6 +1,8 @@
 import type { WebNodeRoot } from '@src/web/ui-schema';
 
-import { reorderRoots } from '../../db/root-order';
+import { getRootOrderSnapshot, reorderRoots } from '../../db/root-order';
+import { getChildOrderSnapshot, reorderChildren } from '../../db/sibling-order';
+import { getTodo } from '../../db/todos';
 import type { TodoCommandAdapterParams } from '../../types/adapter-params';
 
 import { adaptListCommand } from '../list/adapter';
@@ -19,6 +21,20 @@ function parseItemIds(raw: unknown): number[] {
   });
 }
 
+function parseOptionalParentId(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') {
+    return null;
+  }
+
+  const id = Number(raw);
+
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error(`Invalid parent todo ID: ${String(raw)}`);
+  }
+
+  return id;
+}
+
 export function adaptOrderCommand(
   params: TodoCommandAdapterParams,
 ): string | WebNodeRoot {
@@ -28,32 +44,73 @@ export function adaptOrderCommand(
       : '';
 
   const order = parseItemIds(params.parsed.options.items);
+  const parentId = parseOptionalParentId(params.parsed.options.parent);
 
-  reorderRoots({
-    db: params.db,
-    order,
-    revision,
-  });
+  if (order.length === 0 && !revision) {
+    if (parentId === null) {
+      const snapshot = getRootOrderSnapshot(params.db);
+
+      return `Active root order: ${snapshot.activeRootIds.join(', ') || 'none'}\nRevision: ${snapshot.orderRevision}`;
+    }
+
+    if (!getTodo(params.db, parentId)) {
+      return `Parent todo not found: #${parentId}`;
+    }
+
+    const snapshot = getChildOrderSnapshot(params.db, parentId);
+
+    const pin =
+      snapshot.pinnedId === null
+        ? ''
+        : ` (winner #${snapshot.pinnedId} pinned)`;
+
+    return `Active child order under #${parentId}: ${snapshot.activeIds.join(', ') || 'none'}${pin}\nRevision: ${snapshot.orderRevision}`;
+  }
+
+  if (order.length === 0 || !revision) {
+    return 'Supply both --revision and at least one --items ID to reorder.';
+  }
+
+  if (parentId !== null) {
+    reorderChildren({
+      db: params.db,
+      parentId,
+      order,
+      revision,
+    });
+  } else {
+    reorderRoots({
+      db: params.db,
+      order,
+      revision,
+    });
+  }
 
   if (params.source === 'web') {
     const listOptions: typeof params.parsed.options = {
       ...params.parsed.options,
-      prioritize: true,
     };
 
     delete listOptions.revision;
     delete listOptions.items;
+    delete listOptions.parent;
+
+    if (parentId === null) {
+      listOptions.prioritize = true;
+    }
 
     return adaptListCommand({
       ...params,
       parsed: {
         ...params.parsed,
         subcommand: 'list',
-        arguments: {},
+        arguments: parentId === null ? {} : { rootId: parentId },
         options: listOptions,
       },
     });
   }
 
-  return 'Updated root todo order.';
+  return parentId !== null
+    ? 'Updated child todo order.'
+    : 'Updated root todo order.';
 }

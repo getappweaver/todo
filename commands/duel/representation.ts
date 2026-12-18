@@ -1,19 +1,10 @@
 import type { Todo } from '../../types/todos';
 
-export type SendReplyFn = (message: string) => Promise<void>;
-
-export type RankedTodo = Todo & {
-  wins: number;
-  losses: number;
-  win_rate: number | null;
-};
-
-export type NextPair = {
-  aId: number;
-  aTitle: string;
-  bId: number;
-  bTitle: string;
-};
+/**
+ * A sibling in displayed order: roots follow the root order, children
+ * follow `sort_order` with the stored branch winner pinned first.
+ */
+export type RankedTodo = Todo;
 
 export type ChampionSource = 'manual' | 'prioritize';
 
@@ -36,16 +27,11 @@ export type ChampionScope = {
   scopeHash: string;
   children: ChampionTodo[];
   currentChampionId: number | null;
+  previousChampionId: number | null;
 };
 
 export type StaleChampionCandidate = {
   scope: ChampionScope;
   champion: ChampionTodo;
   stored: ChampionRecord;
-};
-
-export type DuelPromptOption = {
-  label: string;
-  value: string;
-  tone?: 'default' | 'muted' | 'info' | 'success' | 'warning' | 'danger';
 };

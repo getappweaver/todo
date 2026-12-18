@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
 import { getRootOrderSnapshot } from '../../db/root-order';
-import type { Todo, TodoWithWinStats } from '../../types/todos';
+import type { Todo } from '../../types/todos';
 
 import {
   findNextChampionScope,
@@ -91,11 +91,11 @@ function getListUsage(prefix: string, alias: string): string {
 }
 
 function filterTodosWithTreeContext(
-  todos: TodoWithWinStats[],
+  todos: Todo[],
   statuses: Set<string>,
-): TodoWithWinStats[] {
+): Todo[] {
   const byId = new Map(todos.map((todo) => [todo.id, todo]));
-  const descendantsByParent = new Map<number, TodoWithWinStats[]>();
+  const descendantsByParent = new Map<number, Todo[]>();
   const included = new Set<number>();
 
   for (const todo of todos) {
@@ -108,7 +108,7 @@ function filterTodosWithTreeContext(
     descendantsByParent.set(todo.parent_id, siblings);
   }
 
-  function includeAncestors(todo: TodoWithWinStats): void {
+  function includeAncestors(todo: Todo): void {
     let parentId = todo.parent_id;
 
     while (parentId !== null) {
@@ -156,6 +156,7 @@ export type ListCommandResult =
   | {
       type: 'error';
       message: string;
+      missingScope?: true;
     }
   | {
       type: 'empty';
@@ -180,9 +181,6 @@ export type ListCommandResult =
         status: Todo['status'];
         description: string | null;
         depth: number;
-        wins: number;
-        losses: number;
-        winRate: number | null;
         isChampion: boolean;
         isPriorityWinner: boolean;
       }>;
@@ -194,38 +192,57 @@ function championViewState(params: {
   rootId: number | null;
 }): { championIds: Set<number>; priorityWinnerId: number | null } {
   const championIds = new Set<number>();
-  const parentIds = new Set<number | null>();
+  const parentIds = new Set<number | null>([params.rootId]);
+  const scopes = new Map<number | null, ReturnType<typeof getChampionScope>>();
+
+  function readScope(parentId: number | null) {
+    const cached = scopes.get(parentId);
+
+    if (cached) {
+      return cached;
+    }
+
+    const scope = getChampionScope(params.db, parentId);
+    scopes.set(parentId, scope);
+
+    return scope;
+  }
 
   for (const todo of params.todos) {
     parentIds.add(todo.parent_id ?? null);
   }
 
-  if (params.rootId !== null) {
-    parentIds.add(params.rootId);
-  }
-
   for (const parentId of parentIds) {
-    const scope = getChampionScope(params.db, parentId);
+    const scope = readScope(parentId);
 
-    if (scope.currentChampionId !== null) {
-      championIds.add(scope.currentChampionId);
+    const displayedChampion =
+      scope.currentChampionId ?? scope.previousChampionId;
+
+    if (displayedChampion !== null) {
+      championIds.add(displayedChampion);
     }
   }
 
-  const rootScope = getChampionScope(params.db, params.rootId);
+  // Pending re-picks keep their active incumbent in the displayed winner path.
+  // Ranking hashes and re-pick eligibility still use the confirmed winner path.
+  const rootScope = readScope(params.rootId);
+  let priorityWinnerId =
+    rootScope.currentChampionId ?? rootScope.previousChampionId;
 
-  const rootChampion =
-    rootScope.currentChampionId === null
-      ? null
-      : (rootScope.children.find(
-          (child) => child.id === rootScope.currentChampionId,
-        ) ?? null);
+  while (priorityWinnerId !== null) {
+    const scope = readScope(priorityWinnerId);
 
-  const priorityWinnerId =
-    rootChampion === null
-      ? null
-      : (rootChampion.championPath[rootChampion.championPath.length - 1]?.id ??
-        rootChampion.id);
+    const nextId =
+      scope.currentChampionId ??
+      scope.previousChampionId ??
+      (scope.children.length === 1 ? scope.children[0].id : null);
+
+    if (nextId === null) {
+      break;
+    }
+
+    priorityWinnerId = nextId;
+  }
 
   return { championIds, priorityWinnerId };
 }
@@ -319,6 +336,7 @@ export function handleListCommand(params: {
     return {
       type: 'error',
       message: `Todo not found: #${rootId}`,
+      missingScope: true,
     };
   }
 
@@ -433,7 +451,7 @@ export function handleListCommand(params: {
     prioritizing,
     orderRevision: rootOrder.orderRevision,
     activeRootIds: rootOrder.activeRootIds,
-    items: todos.map((todo: TodoWithWinStats) => ({
+    items: todos.map((todo: Todo) => ({
       id: todo.id,
       parentId:
         rootId !== null && todo.id === rootId ? null : (todo.parent_id ?? null),
@@ -444,9 +462,6 @@ export function handleListCommand(params: {
         rootId !== null && todo.id === rootId
           ? 0
           : relativeDepth(params.db, todo, rootId),
-      wins: todo.wins ?? 0,
-      losses: todo.losses ?? 0,
-      winRate: todo.win_rate ?? null,
       isChampion: champions.championIds.has(todo.id),
       isPriorityWinner: champions.priorityWinnerId === todo.id,
     })),

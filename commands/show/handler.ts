@@ -16,7 +16,7 @@ export type ShowCommandResult =
       item: {
         id: number;
         text: string;
-        status: 'pending' | 'in_progress' | 'done' | 'cancelled';
+        status: 'pending' | 'in_progress' | 'done';
         parentId: number | null;
         tags: string[] | null;
         description: string | null;

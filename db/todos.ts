@@ -1,21 +1,40 @@
 import type { Database } from 'bun:sqlite';
 
 import type { CreateTodoDraft } from '../types/drafts';
-import type {
-  CreateTodoInput,
-  Todo,
-  TodoWithWinStats,
-  UpdateTodoInput,
-} from '../types/todos';
+import type { CreateTodoInput, Todo, UpdateTodoInput } from '../types/todos';
 
+import {
+  detachTodoSession,
+  getTodoAttachment,
+  isTodoInAttachedSubtree,
+} from './attachments';
+import {
+  isActiveTodoStatus,
+  publishTodoBranchChange,
+  publishTodoChange,
+  todoAttachmentScopeRefreshKey,
+  todoBranchRefreshKey,
+  todoItemRefreshKey,
+  todoParentRefreshKey,
+} from './live-status';
 import { getRootOrderSnapshot } from './root-order';
 import { rowToTodo } from './todo-row';
 
-type TodoWithWin = Todo & {
-  wins: number;
-  losses: number;
-  win_rate: number | null;
-};
+function branchRootId(db: Database, id: number): number {
+  let current = getTodo(db, id);
+
+  while (current?.parent_id != null) {
+    const parent = getTodo(db, current.parent_id);
+
+    if (!parent) {
+      break;
+    }
+
+    current = parent;
+  }
+
+  return current?.id ?? id;
+}
 
 const TODO_SETTINGS_FOCUS_KEY = 'focus_id';
 
@@ -24,7 +43,7 @@ function compareSortOrder(a: Todo, b: Todo): number {
   const bo = b.sort_order;
 
   if (ao === null && bo === null) {
-    return a.created_at - b.created_at;
+    return a.created_at - b.created_at || a.id - b.id;
   }
 
   if (ao === null) {
@@ -39,10 +58,10 @@ function compareSortOrder(a: Todo, b: Todo): number {
     return ao - bo;
   }
 
-  return a.created_at - b.created_at;
+  return a.created_at - b.created_at || a.id - b.id;
 }
 
-function listTodosDepthFirstWinOrdered(db: Database): TodoWithWinStats[] {
+function listTodosDepthFirstOrdered(db: Database): Todo[] {
   const rows = db
     .prepare(
       `SELECT
@@ -56,45 +75,16 @@ function listTodosDepthFirstWinOrdered(db: Database): TodoWithWinStats[] {
         t.source,
         t.created_at,
         t.updated_at,
-        t.completed_at,
-        (
-          SELECT COUNT(*)
-          FROM todo_comparisons w
-          JOIN todos peer ON peer.id = w.loser_id
-          WHERE w.winner_id = t.id
-            AND peer.parent_id IS t.parent_id
-            AND peer.status NOT IN ('done', 'cancelled')
-        ) AS wins,
-        (
-          SELECT COUNT(*)
-          FROM todo_comparisons l
-          JOIN todos peer ON peer.id = l.winner_id
-          WHERE l.loser_id = t.id
-            AND peer.parent_id IS t.parent_id
-            AND peer.status NOT IN ('done', 'cancelled')
-        ) AS losses
+        t.completed_at
       FROM todos t`,
     )
     .all() as Record<string, unknown>[];
 
-  const withWin: TodoWithWin[] = rows.map((row) => {
-    const base = rowToTodo(row);
-    const wins = Number(row.wins ?? 0);
-    const losses = Number(row.losses ?? 0);
-    const total = wins + losses;
-    const win_rate = total === 0 ? null : wins / total;
+  const allTodos: Todo[] = rows.map((row) => rowToTodo(row));
 
-    return {
-      ...base,
-      wins,
-      losses,
-      win_rate,
-    };
-  });
+  const byParent = new Map<number | null, Todo[]>();
 
-  const byParent = new Map<number | null, TodoWithWin[]>();
-
-  for (const todo of withWin) {
+  for (const todo of allTodos) {
     const key = todo.parent_id ?? null;
 
     if (!byParent.has(key)) {
@@ -133,11 +123,7 @@ function listTodosDepthFirstWinOrdered(db: Database): TodoWithWinStats[] {
       if (winnerId !== undefined) {
         const winnerIndex = items.findIndex((item) => item.id === winnerId);
 
-        if (
-          winnerIndex > 0 &&
-          items[winnerIndex].status !== 'done' &&
-          items[winnerIndex].status !== 'cancelled'
-        ) {
+        if (winnerIndex > 0 && items[winnerIndex].status !== 'done') {
           const [winner] = items.splice(winnerIndex, 1);
           items.unshift(winner);
         }
@@ -145,7 +131,7 @@ function listTodosDepthFirstWinOrdered(db: Database): TodoWithWinStats[] {
     }
   }
 
-  const out: TodoWithWinStats[] = [];
+  const out: Todo[] = [];
 
   function walk(parentId: number | null): void {
     const children = byParent.get(parentId) ?? [];
@@ -211,22 +197,33 @@ export function createTodo(
   source?: string,
 ): Todo {
   const now = Date.now();
+  const status = input.status ?? 'pending';
 
   const info = db
     .query(
-      `INSERT INTO todos (parent_id, todo, status, description, tags, source, created_at)
-     VALUES ($parentId, $todo, 'pending', $description, $tags, $source, $createdAt)`,
+      `INSERT INTO todos (parent_id, todo, status, description, tags, source, created_at, completed_at)
+     VALUES ($parentId, $todo, $status, $description, $tags, $source, $createdAt, $completedAt)`,
     )
     .run({
       parentId: input.parent_id ?? null,
       todo: input.todo,
+      status,
       description: input.description ?? null,
       tags: input.tags ? JSON.stringify(input.tags) : null,
       source: source ?? null,
       createdAt: now,
+      completedAt: status === 'done' ? now : null,
     });
 
-  return getTodo(db, Number(info.lastInsertRowid))!;
+  const created = getTodo(db, Number(info.lastInsertRowid))!;
+
+  if (created.parent_id !== null) {
+    publishTodoChange(db, todoParentRefreshKey(created.parent_id));
+  } else if (isTodoInAttachedSubtree(db, created.id)) {
+    publishTodoChange(db, todoBranchRefreshKey(created.id));
+  }
+
+  return created;
 }
 
 export function createTodosFromDraftTree(
@@ -258,6 +255,32 @@ export function createTodosFromDraftTree(
   walk(draft, draft.parent_id ?? null);
 
   return created;
+}
+
+function detachAttachmentOnDone(db: Database, id: number): void {
+  const attachment = getTodoAttachment(db, id);
+
+  if (!attachment) {
+    return;
+  }
+
+  detachTodoSession(db, attachment);
+
+  publishTodoChange(db, todoAttachmentScopeRefreshKey);
+}
+
+function todoInputChangesOtherFields(
+  input: UpdateTodoInput,
+  existing: Todo,
+): boolean {
+  return (
+    (input.todo !== undefined && input.todo !== existing.todo) ||
+    (input.description !== undefined &&
+      (input.description ?? null) !== (existing.description ?? null)) ||
+    (input.tags !== undefined &&
+      JSON.stringify(input.tags ?? null) !==
+        JSON.stringify(existing.tags ?? null))
+  );
 }
 
 export function updateTodo(db: Database, input: UpdateTodoInput): Todo | null {
@@ -303,7 +326,33 @@ export function updateTodo(db: Database, input: UpdateTodoInput): Todo | null {
     id: input.id,
   });
 
-  return getTodo(db, input.id);
+  const updated = getTodo(db, input.id);
+
+  if (updated && isTodoInAttachedSubtree(db, input.id)) {
+    const statusChanged =
+      input.status !== undefined && input.status !== existing.status;
+
+    const otherFieldsChanged = todoInputChangesOtherFields(input, existing);
+
+    if (statusChanged || otherFieldsChanged) {
+      publishTodoChange(db, todoItemRefreshKey(input.id));
+    }
+
+    // Crossing the active boundary changes sibling ranking/champion scope
+    // (and may surface the winner picker), which renders in the branch.
+    if (
+      statusChanged &&
+      isActiveTodoStatus(existing.status) !== isActiveTodoStatus(updated.status)
+    ) {
+      publishTodoChange(db, todoBranchRefreshKey(branchRootId(db, input.id)));
+    }
+  }
+
+  if (updated && existing.status !== 'done' && updated.status === 'done') {
+    detachAttachmentOnDone(db, input.id);
+  }
+
+  return updated;
 }
 
 export type MoveTodoResult =
@@ -362,6 +411,9 @@ export function moveTodo(
           )
           .get(newParentId, id) as { m: number } | undefined);
 
+  const wasAttached = isTodoInAttachedSubtree(db, id);
+  const oldBranchRootId = branchRootId(db, id);
+
   db.query(
     `UPDATE todos SET parent_id = $parentId, sort_order = $sortOrder, updated_at = $updatedAt WHERE id = $id`,
   ).run({
@@ -375,6 +427,34 @@ export function moveTodo(
 
   if (!updated) {
     return { ok: false, reason: 'not_found' };
+  }
+
+  if (currentParent !== null) {
+    publishTodoChange(db, todoParentRefreshKey(currentParent));
+  }
+
+  if (nextParent !== null) {
+    publishTodoChange(db, todoParentRefreshKey(nextParent));
+  }
+
+  if (!db.inTransaction) {
+    const nowAttached = isTodoInAttachedSubtree(db, id);
+
+    if (wasAttached) {
+      publishTodoBranchChange(oldBranchRootId);
+    }
+
+    if (nowAttached) {
+      const newBranchRootId = branchRootId(db, id);
+
+      if (newBranchRootId !== oldBranchRootId) {
+        publishTodoBranchChange(newBranchRootId);
+      }
+    }
+
+    if (wasAttached !== nowAttached) {
+      publishTodoChange(db, todoAttachmentScopeRefreshKey);
+    }
   }
 
   return { ok: true, todo: updated, unchanged: false };
@@ -411,11 +491,38 @@ export function doneTodo(db: Database, id: number, cascade = true): boolean {
     });
   }
 
+  if (!db.inTransaction && isTodoInAttachedSubtree(db, id)) {
+    publishTodoBranchChange(branchRootId(db, id));
+  }
+
+  detachAttachmentOnDone(db, id);
+
   return true;
 }
 
 export function deleteTodo(db: Database, id: number): boolean {
+  const parentId = getTodo(db, id)?.parent_id ?? null;
+
+  const removesAttachment = [...getSubtreeTodoIds(db, id)].some(
+    (todoId) => getTodoAttachment(db, todoId) !== null,
+  );
+
+  const inAttachedSubtree = isTodoInAttachedSubtree(db, id);
+  const branchRoot = inAttachedSubtree ? branchRootId(db, id) : null;
+
   const info = db.prepare('DELETE FROM todos WHERE id = ?').run(id);
+
+  if (info.changes > 0) {
+    if (parentId !== null) {
+      publishTodoChange(db, todoParentRefreshKey(parentId));
+    } else if (branchRoot !== null) {
+      publishTodoChange(db, todoBranchRefreshKey(branchRoot));
+    }
+
+    if (removesAttachment) {
+      publishTodoChange(db, todoAttachmentScopeRefreshKey);
+    }
+  }
 
   return info.changes > 0;
 }
@@ -457,14 +564,11 @@ export function getSubtreeTodoIds(db: Database, rootId: number): Set<number> {
   return new Set(rows.map((row) => row.id));
 }
 
-export function listTodos(db: Database): TodoWithWinStats[] {
-  return listTodosDepthFirstWinOrdered(db);
+export function listTodos(db: Database): Todo[] {
+  return listTodosDepthFirstOrdered(db);
 }
 
-export function listTodosInSubtree(
-  db: Database,
-  rootId: number,
-): TodoWithWinStats[] {
+export function listTodosInSubtree(db: Database, rootId: number): Todo[] {
   const ids = getSubtreeTodoIds(db, rootId);
 
   return listTodos(db).filter((todo) => ids.has(todo.id));

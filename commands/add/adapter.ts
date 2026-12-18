@@ -1,13 +1,11 @@
+import { debug } from '@src/logger';
+
 import { formatTodoDetail } from '../../output/todo-detail/format';
 import type { TodoCommandAdapterParams } from '../../types/adapter-params';
 
-import { maybeOfferDuelAfterAdd } from '../duel/handler';
-
 import { handleAddCommand } from './handler';
 
-export async function adaptAddCommand(
-  params: TodoCommandAdapterParams,
-): Promise<string> {
+export function adaptAddCommand(params: TodoCommandAdapterParams): string {
   const result = handleAddCommand({
     prefix: params.prefix,
     alias: params.alias,
@@ -20,7 +18,14 @@ export async function adaptAddCommand(
     return result.message;
   }
 
-  const lines = [
+  if (params.source === 'web') {
+    debug('[fragment-update] todo add committed', {
+      childId: result.item.id,
+      parentId: result.item.parentId,
+    });
+  }
+
+  return [
     `Todo created: #${result.item.id}`,
     formatTodoDetail({
       id: result.item.id,
@@ -33,21 +38,5 @@ export async function adaptAddCommand(
       updated_at: result.item.updatedAt,
       completed_at: result.item.completedAt,
     }),
-  ];
-
-  const duelMsg = await maybeOfferDuelAfterAdd({
-    db: params.db,
-    parentId: result.item.parentId,
-    newId: result.item.id,
-    newTitle: result.item.text,
-    source: params.source,
-    sendReply: params.sendReply,
-    promptFn: params.promptFn,
-  });
-
-  if (duelMsg) {
-    lines.push('', duelMsg);
-  }
-
-  return lines.join('\n');
+  ].join('\n');
 }

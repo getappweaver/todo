@@ -1,4 +1,4 @@
-import type { Todo, TodoStatus, TodoWithWinStats } from '../../types/todos';
+import type { Todo, TodoStatus } from '../../types/todos';
 
 const BULLET = '- ';
 
@@ -6,11 +6,10 @@ export const TODO_STATUS_ICON: Record<string, string> = {
   pending: '[ ]',
   in_progress: '[~]',
   done: '[x]',
-  cancelled: '[-]',
 };
 
 export function isActiveListTodo(todo: { status: string }): boolean {
-  return todo.status !== 'done' && todo.status !== 'cancelled';
+  return todo.status !== 'done';
 }
 
 export function filterTodosForListTool(
@@ -40,12 +39,6 @@ function buildChildMap(todos: Todo[]): Map<number | null, Todo[]> {
   return map;
 }
 
-function winLine(todo: Todo): string {
-  const withStats = todo as TodoWithWinStats;
-
-  return withStats.win_rate === null ? ' (unscored)' : '';
-}
-
 export function formatTodoSubtreeListHeader(
   rootId: number,
   rootTitle: string,
@@ -65,7 +58,7 @@ type FormatTodoContextProps = {
 function formatTodoLine(todo: Todo): string {
   const icon = TODO_STATUS_ICON[todo.status] ?? '[ ]';
 
-  return `#${todo.id} ${icon} ${todo.todo}${winLine(todo)}`;
+  return `#${todo.id} ${icon} ${todo.todo}`;
 }
 
 export function formatTodoContext({
@@ -156,9 +149,7 @@ export function formatTodoTree(
       const icon = TODO_STATUS_ICON[todo.status] ?? '[ ]';
       const runIn = `${BULLET}${icon} `;
 
-      lines.push(
-        `${prefix}${runIn}${todo.todo}${winLine(todo)} (id: ${todo.id})`,
-      );
+      lines.push(`${prefix}${runIn}${todo.todo} (id: ${todo.id})`);
 
       if (showDescriptions && todo.description?.trim()) {
         const descIndent = prefix + ' '.repeat(runIn.length);

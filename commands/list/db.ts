@@ -6,7 +6,7 @@ import {
   listTodos as listAllTodos,
   listTodosInSubtree as listTodosForSubtree,
 } from '../../db/todos';
-import type { Todo, TodoWithWinStats } from '../../types/todos';
+import type { Todo } from '../../types/todos';
 
 export function getFocusId(db: Database): number | null {
   return getFocusTodoId(db);
@@ -16,17 +16,14 @@ export function getTodo(db: Database, id: number): Todo | null {
   return getTodoById(db, id);
 }
 
-export function listTodos(db: Database): TodoWithWinStats[] {
+export function listTodos(db: Database): Todo[] {
   return listAllTodos(db);
 }
 
-export function listTodosInSubtree(
-  db: Database,
-  rootId: number,
-): TodoWithWinStats[] {
+export function listTodosInSubtree(db: Database, rootId: number): Todo[] {
   return listTodosForSubtree(db, rootId);
 }
 
 export function isActiveListTodo(todo: { status: string }): boolean {
-  return todo.status !== 'done' && todo.status !== 'cancelled';
+  return todo.status !== 'done';
 }

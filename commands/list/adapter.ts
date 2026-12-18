@@ -1,66 +1,36 @@
 import type { WebNodeRoot } from '@src/web/ui-schema';
 
+import {
+  getTodoAttachment,
+  isTodoInAttachedSubtree,
+} from '../../db/attachments';
+import { getTodo } from '../../db/todos';
 import { getTodoAiSettings } from '../../settings';
 import type { TodoCommandAdapterParams } from '../../types/adapter-params';
 
-import { handleListCommand } from './handler';
+import { getChampionScope } from '../duel/db';
+
+import { handleListCommand, type ListCommandResult } from './handler';
 import { renderListText } from './renderers/text';
 import { renderListWeb } from './renderers/web';
 import { createListRepresentation } from './representation/builder';
 
-export function adaptListCommand(
+function isSessionOpenForTodo(
   params: TodoCommandAdapterParams,
-): string | WebNodeRoot {
-  const result = handleListCommand({
-    prefix: params.prefix,
-    alias: params.alias,
-    db: params.db,
-    arguments: params.parsed.arguments,
-    options: params.parsed.options,
-  });
+  todoId: number,
+): boolean {
+  const attachment = getTodoAttachment(params.db, todoId);
 
-  if (result.type === 'error') {
-    return result.message;
-  }
+  return attachment !== null && attachment.sessionId === params.sessionId;
+}
 
-  if (result.type === 'empty') {
-    if (params.source === 'web') {
-      const aiSettings = getTodoAiSettings(params.db);
+function listRepresentation(
+  params: TodoCommandAdapterParams,
+  result: Exclude<ListCommandResult, { type: 'error' }>,
+) {
+  const data = result.type === 'success' ? result : null;
 
-      return renderListWeb(
-        createListRepresentation({
-          command: params.alias,
-          subcommand: 'list',
-          scope: result.scope,
-          view: result.view,
-          showDescriptions: result.showDescriptions,
-          listInvocation: {
-            arguments: { ...params.parsed.arguments },
-            options: { ...params.parsed.options },
-          },
-          priorityPrompt: null,
-          prioritizing: false,
-          orderRevision: '',
-          activeRootIds: [],
-          items: [],
-        }),
-        {
-          prefix: params.prefix,
-          aiSettings,
-          agentDefaults: params.agent.getDefaults(),
-          effectiveModel: params.agent.getEffectiveModel({
-            backend: aiSettings.backend,
-            model: aiSettings.model,
-            workspaceTarget: null,
-          }),
-        },
-      );
-    }
-
-    return result.message;
-  }
-
-  const representation = createListRepresentation({
+  return createListRepresentation({
     command: params.alias,
     subcommand: 'list',
     scope: result.scope,
@@ -70,19 +40,102 @@ export function adaptListCommand(
       arguments: { ...params.parsed.arguments },
       options: { ...params.parsed.options },
     },
-    priorityPrompt: result.priorityPrompt,
-    prioritizing: result.prioritizing,
-    orderRevision: result.orderRevision,
-    activeRootIds: result.activeRootIds,
-    items: result.items,
+    priorityPrompt: data?.priorityPrompt ?? null,
+    prioritizing: data?.prioritizing ?? false,
+    orderRevision: data?.orderRevision ?? '',
+    activeRootIds: data?.activeRootIds ?? [],
+    items: data?.items ?? [],
   });
+}
 
-  if (params.source === 'web') {
+export function adaptListCommand(
+  params: TodoCommandAdapterParams,
+): string | WebNodeRoot {
+  const payload = params.jsonPayload as
+    | {
+        arguments?: Record<string, unknown>;
+      }
+    | null
+    | undefined;
+
+  // The CLI token bridge omits null. In a web invocation, an explicit null
+  // means the entire list, independent of the shared CLI focus.
+  const web = params.source === 'web';
+  let listArguments =
+    web && payload?.arguments?.rootId === null
+      ? { ...params.parsed.arguments, rootId: null }
+      : params.parsed.arguments;
+
+  const readList = () =>
+    handleListCommand({
+      prefix: params.prefix,
+      alias: params.alias,
+      db: params.db,
+      arguments: listArguments,
+      options: params.parsed.options,
+    });
+
+  let result = readList();
+  let scopeNotice: string | undefined;
+
+  if (web && result.type === 'error' && result.missingScope) {
+    scopeNotice = `${result.message}. Showing the whole list.`;
+    listArguments = { ...listArguments, rootId: null };
+    result = readList();
+  }
+
+  if (result.type === 'error') {
+    return result.message;
+  }
+
+  if (result.type === 'empty' && !web) {
+    return result.message;
+  }
+
+  if (web) {
+    listArguments = { ...listArguments, rootId: result.scope?.rootId ?? null };
+  }
+
+  const represent = (data: Exclude<ListCommandResult, { type: 'error' }>) =>
+    listRepresentation(
+      { ...params, parsed: { ...params.parsed, arguments: listArguments } },
+      data,
+    );
+
+  const representation = represent(result);
+
+  if (web) {
     const aiSettings = getTodoAiSettings(params.db);
 
     return renderListWeb(representation, {
       prefix: params.prefix,
       allowFragments: true,
+      scopeNotice,
+      readChampionScope: (parentId) => getChampionScope(params.db, parentId),
+      readList: () => {
+        const latest = readList();
+
+        if (latest.type === 'error') {
+          throw new Error(latest.message);
+        }
+
+        return represent(latest);
+      },
+      hasDirectAttachment: (id) => getTodoAttachment(params.db, id) !== null,
+      isSessionOpen: (id) => isSessionOpenForTodo(params, id),
+      readStatus: (id) => getTodo(params.db, id)?.status ?? null,
+      readItem: (id) => {
+        const latest = readList();
+
+        if (latest.type === 'error') {
+          return null;
+        }
+
+        return (
+          represent(latest).data.items.find((item) => item.id === id) ?? null
+        );
+      },
+      hasLiveStatus: (id) => isTodoInAttachedSubtree(params.db, id),
       aiSettings,
       agentDefaults: params.agent.getDefaults(),
       effectiveModel: params.agent.getEffectiveModel({

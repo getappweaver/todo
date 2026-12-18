@@ -10,14 +10,9 @@ function toArgs(parsed: ParsedCliInvocation): string[] {
   return typeof parentId === 'number' ? [String(parentId)] : [];
 }
 
-export async function adaptCurrentCommand(
-  params: TodoCommandAdapterParams,
-): Promise<string> {
-  return await handleCurrentCommand({
+export function adaptCurrentCommand(params: TodoCommandAdapterParams): string {
+  return handleCurrentCommand({
     args: toArgs(params.parsed),
     db: params.db,
-    source: params.source,
-    sendReply: params.sendReply,
-    promptFn: params.promptFn,
   });
 }

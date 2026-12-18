@@ -2,12 +2,7 @@ import { z } from 'zod';
 
 import { createRepresentationSchema } from '@src/system/representation';
 
-export const ListStatusSchema = z.enum([
-  'pending',
-  'in_progress',
-  'done',
-  'cancelled',
-]);
+export const ListStatusSchema = z.enum(['pending', 'in_progress', 'done']);
 
 export const ListItemSchema = z.object({
   id: z.number().int().positive(),
@@ -16,9 +11,6 @@ export const ListItemSchema = z.object({
   status: ListStatusSchema,
   description: z.string().nullable(),
   depth: z.number().int().nonnegative(),
-  wins: z.number().int().nonnegative(),
-  losses: z.number().int().nonnegative(),
-  winRate: z.number().nullable(),
   isChampion: z.boolean().default(false),
   isPriorityWinner: z.boolean().default(false),
 });

@@ -90,7 +90,7 @@ export function handleUpdateCommand(params: {
       if (!statusParsed.success) {
         return {
           type: 'error',
-          message: 'Status must be: pending, in_progress, done, or cancelled',
+          message: 'Status must be: pending, in_progress, or done',
         };
       }
 

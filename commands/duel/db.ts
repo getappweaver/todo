@@ -12,7 +12,6 @@ import type {
   ChampionScope,
   ChampionSource,
   ChampionTodo,
-  NextPair,
   RankedTodo,
   StaleChampionCandidate,
 } from './representation';
@@ -28,26 +27,12 @@ function whereParentIdEquals(
   return { clause: `${column} = ?`, args: [parentId] };
 }
 
-export function formatWinRate(todo: {
-  win_rate: number | null;
-  wins: number;
-  losses: number;
-}): string {
-  if (todo.win_rate === null) {
-    return 'unscored';
-  }
-
-  const pct = Math.round(todo.win_rate * 100);
-
-  return `${pct}%  ${todo.wins ?? 0}W/${todo.losses ?? 0}L`;
-}
-
 function compareSortOrder(a: Todo, b: Todo): number {
   const ao = a.sort_order;
   const bo = b.sort_order;
 
   if (ao === null && bo === null) {
-    return a.created_at - b.created_at;
+    return a.created_at - b.created_at || a.id - b.id;
   }
 
   if (ao === null) {
@@ -62,7 +47,7 @@ function compareSortOrder(a: Todo, b: Todo): number {
     return ao - bo;
   }
 
-  return a.created_at - b.created_at;
+  return a.created_at - b.created_at || a.id - b.id;
 }
 
 export function getParentId(args: string[], db: Database): number | null {
@@ -97,45 +82,17 @@ export function getRankedSiblings(
         t.source,
         t.created_at,
         t.updated_at,
-        t.completed_at,
-        (
-          SELECT COUNT(*)
-          FROM todo_comparisons w
-          JOIN todos peer ON peer.id = w.loser_id
-          WHERE w.winner_id = t.id
-            AND peer.parent_id IS t.parent_id
-            AND peer.status NOT IN ('done', 'cancelled')
-        ) AS wins,
-        (
-          SELECT COUNT(*)
-          FROM todo_comparisons l
-          JOIN todos peer ON peer.id = l.winner_id
-          WHERE l.loser_id = t.id
-            AND peer.parent_id IS t.parent_id
-            AND peer.status NOT IN ('done', 'cancelled')
-        ) AS losses
+        t.completed_at
       FROM todos t
       WHERE ${clause}
-        AND t.status NOT IN ('done', 'cancelled')`,
+        AND t.status NOT IN ('done')`,
   );
 
   const rows = (
     args.length === 0 ? stmt.all() : stmt.all(...(args as SQLQueryBindings[]))
   ) as Record<string, unknown>[];
 
-  const ranked = rows.map((row) => {
-    const base = rowToTodo(row);
-    const wins = Number(row.wins ?? 0);
-    const losses = Number(row.losses ?? 0);
-    const total = wins + losses;
-
-    return {
-      ...base,
-      wins,
-      losses,
-      win_rate: total === 0 ? null : wins / total,
-    };
-  });
+  const ranked: RankedTodo[] = rows.map((row) => rowToTodo(row));
 
   if (parentId === null) {
     const activeOrder = getRootOrderSnapshot(db).activeRootIds;
@@ -196,300 +153,6 @@ export function firstPendingLeafAfterFirst(
   }
 
   return null;
-}
-
-export function getNextPair(
-  db: Database,
-  parentId: number | null,
-): NextPair | null {
-  return getNextPairForScope({ db, parentId, skipScopeHash: null });
-}
-
-type GetNextPairForScopeProps = {
-  db: Database;
-  parentId: number | null;
-  skipScopeHash: string | null;
-};
-
-type GetNextTournamentPairForScopeProps = GetNextPairForScopeProps & {
-  ranked: RankedTodo[] | null;
-};
-
-export function getNextPairForScope({
-  db,
-  parentId,
-  skipScopeHash,
-}: GetNextPairForScopeProps): NextPair | null {
-  const { clause, args } = whereParentIdEquals('parent_id', parentId);
-
-  const skipClause =
-    skipScopeHash === null
-      ? ''
-      : `AND NOT EXISTS (
-          SELECT 1
-          FROM todo_comparison_skips skip
-          WHERE skip.scope_hash = ?
-            AND skip.low_id = CASE WHEN s1.id < s2.id THEN s1.id ELSE s2.id END
-            AND skip.high_id = CASE WHEN s1.id < s2.id THEN s2.id ELSE s1.id END
-        )`;
-
-  const stmt = db.prepare(
-    `WITH siblings AS (
-        SELECT id, todo FROM todos
-        WHERE ${clause} AND status NOT IN ('done', 'cancelled')
-      ),
-      scored AS (
-        SELECT winner_id AS id FROM todo_comparisons
-          WHERE winner_id IN (SELECT id FROM siblings)
-            AND loser_id IN (SELECT id FROM siblings)
-        UNION
-        SELECT loser_id AS id FROM todo_comparisons
-          WHERE loser_id IN (SELECT id FROM siblings)
-            AND winner_id IN (SELECT id FROM siblings)
-      )
-      SELECT
-        s1.id    AS aId,
-        s1.todo  AS aTitle,
-        s2.id    AS bId,
-        s2.todo  AS bTitle
-      FROM siblings s1
-      JOIN siblings s2 ON s2.id > s1.id
-      LEFT JOIN todo_comparisons c
-        ON (c.winner_id = s1.id AND c.loser_id = s2.id)
-        OR (c.winner_id = s2.id AND c.loser_id = s1.id)
-      WHERE c.winner_id IS NULL
-        ${skipClause}
-      ORDER BY
-        (s1.id NOT IN (SELECT id FROM scored)) DESC,
-        (s2.id NOT IN (SELECT id FROM scored)) DESC,
-        RANDOM()
-      LIMIT 1`,
-  );
-
-  const bindings = skipScopeHash === null ? args : [...args, skipScopeHash];
-
-  const row = (
-    bindings.length === 0
-      ? stmt.get()
-      : stmt.get(...(bindings as SQLQueryBindings[]))
-  ) as NextPair | undefined;
-
-  return row ?? null;
-}
-
-function comparedPairKey(aId: number, bId: number): string {
-  return aId < bId ? `${aId}:${bId}` : `${bId}:${aId}`;
-}
-
-function reachableIdsFrom(props: {
-  startId: number;
-  adjacency: Map<number, number[]>;
-}): Set<number> {
-  const visited = new Set<number>();
-  const queue = [...(props.adjacency.get(props.startId) ?? [])];
-
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-
-    if (visited.has(id)) {
-      continue;
-    }
-
-    visited.add(id);
-    queue.push(...(props.adjacency.get(id) ?? []));
-  }
-
-  return visited;
-}
-
-export function getNextTournamentPairForScope({
-  db,
-  parentId,
-  skipScopeHash,
-  ranked,
-}: GetNextTournamentPairForScopeProps): NextPair | null {
-  const rankedSiblings = ranked ?? getRankedSiblings(db, parentId);
-
-  if (rankedSiblings.length < 2) {
-    return null;
-  }
-
-  const ids = rankedSiblings.map((item) => item.id);
-  const idSet = new Set(ids);
-  const placeholders = ids.map(() => '?').join(',');
-
-  const rows = db
-    .prepare(
-      `SELECT winner_id, loser_id
-       FROM todo_comparisons
-       WHERE winner_id IN (${placeholders})
-         AND loser_id IN (${placeholders})`,
-    )
-    .all(...ids, ...ids) as { winner_id: number; loser_id: number }[];
-
-  const adjacency = new Map<number, number[]>();
-
-  for (const row of rows) {
-    if (!idSet.has(row.winner_id) || !idSet.has(row.loser_id)) {
-      continue;
-    }
-
-    adjacency.set(row.winner_id, [
-      ...(adjacency.get(row.winner_id) ?? []),
-      row.loser_id,
-    ]);
-  }
-
-  const skippedPairs = new Set<string>();
-
-  if (skipScopeHash !== null) {
-    const skippedRows = db
-      .prepare(
-        `SELECT low_id, high_id
-         FROM todo_comparison_skips
-         WHERE scope_hash = ?
-           AND low_id IN (${placeholders})
-           AND high_id IN (${placeholders})`,
-      )
-      .all(skipScopeHash, ...ids, ...ids) as {
-      low_id: number;
-      high_id: number;
-    }[];
-
-    for (const row of skippedRows) {
-      skippedPairs.add(comparedPairKey(row.low_id, row.high_id));
-    }
-  }
-
-  const reachById = new Map<number, Set<number>>(
-    rankedSiblings.map((item) => [
-      item.id,
-      reachableIdsFrom({ startId: item.id, adjacency }),
-    ]),
-  );
-
-  const champion = rankedSiblings.find(
-    (item) => (reachById.get(item.id)?.size ?? 0) >= rankedSiblings.length - 1,
-  );
-
-  if (champion) {
-    return null;
-  }
-
-  const leaders = [...rankedSiblings].sort((a, b) => {
-    const reachDelta =
-      (reachById.get(b.id)?.size ?? 0) - (reachById.get(a.id)?.size ?? 0);
-
-    return reachDelta !== 0
-      ? reachDelta
-      : rankedSiblings.indexOf(a) - rankedSiblings.indexOf(b);
-  });
-
-  for (const leader of leaders) {
-    const reachable = reachById.get(leader.id) ?? new Set<number>();
-
-    const challenger = rankedSiblings.find(
-      (item) =>
-        item.id !== leader.id &&
-        !reachable.has(item.id) &&
-        !skippedPairs.has(comparedPairKey(leader.id, item.id)),
-    );
-
-    if (challenger) {
-      return {
-        aId: leader.id,
-        aTitle: leader.todo,
-        bId: challenger.id,
-        bTitle: challenger.todo,
-      };
-    }
-  }
-
-  return null;
-}
-
-export function countSkippedComparisonsInScope(props: {
-  db: Database;
-  ranked: RankedTodo[];
-  scopeHash: string;
-}): number {
-  if (props.ranked.length < 2) {
-    return 0;
-  }
-
-  const ids = props.ranked.map((todo) => todo.id);
-  const placeholders = ids.map(() => '?').join(',');
-
-  const row = props.db
-    .prepare(
-      `SELECT COUNT(*) AS c
-       FROM todo_comparison_skips
-       WHERE scope_hash = ?
-         AND low_id IN (${placeholders})
-         AND high_id IN (${placeholders})`,
-    )
-    .get(props.scopeHash, ...ids, ...ids) as { c: number } | undefined;
-
-  return Number(row?.c ?? 0);
-}
-
-export function skipComparison(props: {
-  db: Database;
-  scopeHash: string;
-  aId: number;
-  bId: number;
-}): void {
-  const lowId = Math.min(props.aId, props.bId);
-  const highId = Math.max(props.aId, props.bId);
-
-  props.db.run(
-    `INSERT INTO todo_comparison_skips (scope_hash, low_id, high_id, skipped_at)
-     VALUES (?, ?, ?, strftime('%s', 'now'))
-     ON CONFLICT(scope_hash, low_id, high_id) DO UPDATE SET
-       skipped_at = strftime('%s', 'now')`,
-    [props.scopeHash, lowId, highId],
-  );
-}
-
-export function recordComparison(
-  db: Database,
-  winnerId: number,
-  loserId: number,
-): void {
-  db.run(`DELETE FROM todo_comparisons WHERE winner_id = ? AND loser_id = ?`, [
-    loserId,
-    winnerId,
-  ]);
-
-  db.run(
-    `INSERT INTO todo_comparisons (winner_id, loser_id, compared_at)
-     VALUES (?, ?, strftime('%s', 'now'))
-     ON CONFLICT(winner_id, loser_id) DO UPDATE SET compared_at = strftime('%s', 'now')`,
-    [winnerId, loserId],
-  );
-}
-
-function clearComparisonsForItemInScope(props: {
-  db: Database;
-  itemId: number;
-  parentId: number | null;
-}): void {
-  const siblingIds = getRankedSiblings(props.db, props.parentId)
-    .map((sibling) => sibling.id)
-    .filter((id) => id !== props.itemId);
-
-  if (siblingIds.length === 0) {
-    return;
-  }
-
-  const placeholders = siblingIds.map(() => '?').join(',');
-
-  props.db.run(
-    `DELETE FROM todo_comparisons
-     WHERE (winner_id = ? AND loser_id IN (${placeholders}))
-        OR (loser_id = ? AND winner_id IN (${placeholders}))`,
-    [props.itemId, ...siblingIds, props.itemId, ...siblingIds],
-  );
 }
 
 function championScopeKey(parentId: number | null): string {
@@ -561,6 +224,8 @@ function hasValidSkip(props: {
 }
 
 function scopeHashForChildren(children: ChampionTodo[]): string {
+  // Picking a winner depends on the active candidates and their paths, not
+  // on the display order. Keep existing hashes valid across manual reorders.
   return sha256(
     JSON.stringify(
       [...children]
@@ -649,16 +314,21 @@ export function getChampionScope(
       scopeHash,
       children,
       currentChampionId: children[0]?.id ?? null,
+      previousChampionId: null,
     };
   }
 
-  const stored = getValidStoredChampion({ db, parentId, scopeHash });
+  const stored = getStoredChampion(db, parentId);
+  const storedChild = children.find((child) => child.id === stored?.championId);
 
   return {
     parentId,
     scopeHash,
     children,
-    currentChampionId: stored?.championId ?? null,
+    currentChampionId:
+      stored?.scopeHash === scopeHash ? (storedChild?.id ?? null) : null,
+    previousChampionId:
+      stored?.scopeHash !== scopeHash ? (storedChild?.id ?? null) : null,
   };
 }
 
@@ -740,6 +410,25 @@ export function skipChampionScope(props: {
   );
 }
 
+/** Keep the previous winner when its branch is skipped. */
+export function preservePreviousChampion(
+  db: Database,
+  scope: ChampionScope,
+): void {
+  if (scope.previousChampionId === null) {
+    return;
+  }
+
+  db.run(
+    'UPDATE todo_champions SET scope_hash = ? WHERE scope_key = ? AND champion_id = ?',
+    [
+      scope.scopeHash,
+      championScopeKey(scope.parentId),
+      scope.previousChampionId,
+    ],
+  );
+}
+
 type ClearChampionScopeSkipsProps = {
   db: Database;
   parentId: number | null;
@@ -757,8 +446,6 @@ export function clearChampionScopeSkips({
        AND scope_hash = ?`,
     [championScopeKey(parentId), scopeHash],
   );
-
-  db.run(`DELETE FROM todo_comparison_skips WHERE scope_hash = ?`, [scopeHash]);
 }
 
 export function setChampion(props: {
@@ -776,12 +463,6 @@ export function setChampion(props: {
       .get(props.parentId) as { parent_id: number | null } | undefined;
 
     const parentScopeId = parent?.parent_id ?? null;
-
-    clearComparisonsForItemInScope({
-      db: props.db,
-      itemId: props.parentId,
-      parentId: parentScopeId,
-    });
 
     const parentScope = getChampionScope(props.db, parentScopeId);
 
@@ -832,22 +513,12 @@ function writeChampion(props: {
   props.db.run(`DELETE FROM todo_champion_skips WHERE scope_key = ?`, [
     championScopeKey(props.parentId),
   ]);
-
-  const siblings = getRankedSiblings(props.db, props.parentId);
-
-  for (const sibling of siblings) {
-    if (sibling.id !== props.championId) {
-      recordComparison(props.db, props.championId, sibling.id);
-    }
-  }
 }
 
 export function resetChampionScope(
   db: Database,
   parentId: number | null,
 ): void {
-  const scope = getChampionScope(db, parentId);
-
   db.run(`DELETE FROM todo_champions WHERE scope_key = ?`, [
     championScopeKey(parentId),
   ]);
@@ -855,214 +526,4 @@ export function resetChampionScope(
   db.run(`DELETE FROM todo_champion_skips WHERE scope_key = ?`, [
     championScopeKey(parentId),
   ]);
-
-  db.run(`DELETE FROM todo_comparison_skips WHERE scope_hash = ?`, [
-    scope.scopeHash,
-  ]);
-
-  resetComparisons(db, parentId);
-
-  if (parentId !== null) {
-    const parent = db
-      .prepare(`SELECT parent_id FROM todos WHERE id = ?`)
-      .get(parentId) as { parent_id: number | null } | undefined;
-
-    clearComparisonsForItemInScope({
-      db,
-      itemId: parentId,
-      parentId: parent?.parent_id ?? null,
-    });
-  }
-}
-
-function canReach(db: Database, fromId: number, toId: number): boolean {
-  const visited = new Set<number>();
-  const queue = [fromId];
-
-  while (queue.length > 0) {
-    const node = queue.shift()!;
-
-    if (node === toId) {
-      return true;
-    }
-
-    if (visited.has(node)) {
-      continue;
-    }
-
-    visited.add(node);
-
-    const next = db
-      .prepare(`SELECT loser_id FROM todo_comparisons WHERE winner_id = ?`)
-      .all(node) as { loser_id: number }[];
-
-    for (const row of next) {
-      queue.push(row.loser_id);
-    }
-  }
-
-  return false;
-}
-
-function collectReachableWinnerIds(db: Database, fromId: number): Set<number> {
-  const visited = new Set<number>();
-  const queue = [fromId];
-
-  while (queue.length > 0) {
-    const node = queue.shift()!;
-
-    if (visited.has(node)) {
-      continue;
-    }
-
-    visited.add(node);
-
-    const next = db
-      .prepare(`SELECT loser_id FROM todo_comparisons WHERE winner_id = ?`)
-      .all(node) as { loser_id: number }[];
-
-    for (const row of next) {
-      queue.push(row.loser_id);
-    }
-  }
-
-  return visited;
-}
-
-function collectReachableLoserIds(db: Database, fromId: number): Set<number> {
-  const visited = new Set<number>();
-  const queue = [fromId];
-
-  while (queue.length > 0) {
-    const node = queue.shift()!;
-
-    if (visited.has(node)) {
-      continue;
-    }
-
-    visited.add(node);
-
-    const next = db
-      .prepare(`SELECT winner_id FROM todo_comparisons WHERE loser_id = ?`)
-      .all(node) as { winner_id: number }[];
-
-    for (const row of next) {
-      queue.push(row.winner_id);
-    }
-  }
-
-  return visited;
-}
-
-type DeleteComparisonsInPathIntersectionProps = {
-  db: Database;
-  winnerReachable: Set<number>;
-  loserReachable: Set<number>;
-};
-
-function deleteComparisonsInPathIntersection({
-  db,
-  winnerReachable,
-  loserReachable,
-}: DeleteComparisonsInPathIntersectionProps): void {
-  const affectedIds = [...winnerReachable].filter((id) =>
-    loserReachable.has(id),
-  );
-
-  if (affectedIds.length === 0) {
-    return;
-  }
-
-  const placeholders = affectedIds.map(() => '?').join(',');
-
-  db.run(
-    `DELETE FROM todo_comparisons
-     WHERE winner_id IN (${placeholders})
-       AND loser_id IN (${placeholders})`,
-    [...affectedIds, ...affectedIds],
-  );
-}
-
-export function alreadyResolved(
-  db: Database,
-  aId: number,
-  bId: number,
-): boolean {
-  return canReach(db, aId, bId) || canReach(db, bId, aId);
-}
-
-export function wouldContradict(
-  db: Database,
-  loserId: number,
-  winnerId: number,
-): boolean {
-  return canReach(db, loserId, winnerId);
-}
-
-type RecordComparisonWithPrecedenceProps = {
-  db: Database;
-  winnerId: number;
-  loserId: number;
-};
-
-export function recordComparisonWithPrecedence({
-  db,
-  winnerId,
-  loserId,
-}: RecordComparisonWithPrecedenceProps): void {
-  if (wouldContradict(db, loserId, winnerId)) {
-    const winnerReachable = collectReachableWinnerIds(db, loserId);
-    const loserReachable = collectReachableLoserIds(db, winnerId);
-
-    deleteComparisonsInPathIntersection({
-      db,
-      winnerReachable,
-      loserReachable,
-    });
-  }
-
-  recordComparison(db, winnerId, loserId);
-}
-
-export function resetComparisons(db: Database, parentId: number | null): void {
-  const { clause, args } = whereParentIdEquals('parent_id', parentId);
-
-  const stmt = db.prepare(
-    `SELECT id FROM todos WHERE ${clause} AND status NOT IN ('done', 'cancelled')`,
-  );
-
-  const siblings = (
-    args.length === 0 ? stmt.all() : stmt.all(...(args as SQLQueryBindings[]))
-  ) as { id: number }[];
-
-  if (siblings.length === 0) {
-    return;
-  }
-
-  const ids = siblings.map((row) => row.id);
-  const placeholders = ids.map(() => '?').join(',');
-
-  db.run(
-    `DELETE FROM todo_comparisons
-      WHERE winner_id IN (${placeholders})
-        AND loser_id IN (${placeholders})`,
-    [...ids, ...ids],
-  );
-}
-
-export function countActiveSiblings(
-  db: Database,
-  parentId: number | null,
-): number {
-  const { clause, args } = whereParentIdEquals('parent_id', parentId);
-
-  const stmt = db.prepare(
-    `SELECT COUNT(*) AS c FROM todos WHERE ${clause} AND status NOT IN ('done', 'cancelled')`,
-  );
-
-  const row = (
-    args.length === 0 ? stmt.get() : stmt.get(...(args as SQLQueryBindings[]))
-  ) as { c: number };
-
-  return Number(row.c);
 }

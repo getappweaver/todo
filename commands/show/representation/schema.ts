@@ -2,12 +2,7 @@ import { z } from 'zod';
 
 import { createRepresentationSchema } from '@src/system/representation';
 
-export const ShowStatusSchema = z.enum([
-  'pending',
-  'in_progress',
-  'done',
-  'cancelled',
-]);
+export const ShowStatusSchema = z.enum(['pending', 'in_progress', 'done']);
 
 export const ShowItemSchema = z.object({
   id: z.number().int().positive(),

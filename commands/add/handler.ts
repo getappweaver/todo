@@ -1,5 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
+import { TodoStatusSchema, type TodoStatus } from '../../types/todos';
+
 import { createTodo, getTodo } from './db';
 
 function parseOptionalInteger(value: unknown): number | null {
@@ -35,7 +37,7 @@ export type AddCommandResult =
         id: number;
         parentId: number | null;
         text: string;
-        status: 'pending' | 'in_progress' | 'done' | 'cancelled';
+        status: TodoStatus;
         description: string | null;
         tags: string[] | null;
         createdAt: number;
@@ -53,11 +55,27 @@ export function handleAddCommand(params: {
 }): AddCommandResult {
   const text = parseRequiredText(params.arguments.text);
   const parentId = parseOptionalInteger(params.options.under);
+  const rawStatus = params.options.status;
+
+  let status: TodoStatus = 'pending';
+
+  if (rawStatus !== undefined && rawStatus !== null) {
+    const parsedStatus = TodoStatusSchema.safeParse(rawStatus);
+
+    if (!parsedStatus.success) {
+      return {
+        type: 'error',
+        message: 'Status must be: pending, in_progress, or done',
+      };
+    }
+
+    status = parsedStatus.data;
+  }
 
   if (!text) {
     return {
       type: 'error',
-      message: `Usage: ${params.prefix}${params.alias} add <text...> [--under <under>]`,
+      message: `Usage: ${params.prefix}${params.alias} add <text...> [--under <under>] [--status <pending|in_progress|done>]`,
     };
   }
 
@@ -72,6 +90,7 @@ export function handleAddCommand(params: {
     db: params.db,
     text,
     parentId,
+    status,
   });
 
   return {

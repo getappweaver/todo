@@ -36,13 +36,6 @@ export type DuelButton = {
   storyTargetId: string | null;
 };
 
-export type DuelChoice = {
-  label: 'A' | 'B';
-  item: DuelTodoItem;
-  action: WebAction;
-  storyTargetId: string | null;
-};
-
 export type ChampionChoice = {
   item: DuelTodoItem;
   label: string;
@@ -652,98 +645,6 @@ export function renderDuelShell(props: {
       ],
     },
   };
-}
-
-export function renderDuelQuestion(props: {
-  commandAlias: string;
-  parentId: number | null;
-  title: string;
-  notice: string | null;
-  question: string;
-  a: DuelChoice;
-  b: DuelChoice;
-  actions: DuelButton[];
-  remaining: DuelTodoItem[];
-}): WebNodeRoot {
-  return renderDuelShell({
-    commandAlias: props.commandAlias,
-    parentId: props.parentId,
-    title: null,
-    children: [
-      ...(props.notice === null
-        ? []
-        : [
-            {
-              type: 'element' as const,
-              tag: 'box' as const,
-              props: {
-                padding: 'sm' as const,
-                className: 'todo-duel-choice-card',
-              },
-              children: [
-                {
-                  type: 'element' as const,
-                  tag: 'text' as const,
-                  props: { tone: 'warning' as const },
-                  children: [text(props.notice)],
-                },
-              ],
-            },
-          ]),
-      {
-        type: 'element',
-        tag: 'text',
-        props: { weight: 'bold' },
-        children: [text(props.question)],
-      },
-      renderTodoCard({
-        item: props.a.item,
-        label: props.a.label,
-        action: props.a.action,
-        storyTargetId: props.a.storyTargetId,
-        muted: false,
-      }),
-      renderTodoCard({
-        item: props.b.item,
-        label: props.b.label,
-        action: props.b.action,
-        storyTargetId: props.b.storyTargetId,
-        muted: false,
-      }),
-      {
-        type: 'element',
-        tag: 'row',
-        props: { gap: 'sm', className: 'todo-duel-actions' },
-        children: props.actions.map(renderDuelButton),
-      },
-      ...(props.remaining.length === 0
-        ? []
-        : [
-            {
-              type: 'element' as const,
-              tag: 'stack' as const,
-              props: { gap: 'xs' as const },
-              children: [
-                {
-                  type: 'element' as const,
-                  tag: 'text' as const,
-                  props: { tone: 'muted' as const, size: 'sm' as const },
-                  children: [text('Other items in this scope')],
-                },
-                ...props.remaining.map((item) =>
-                  renderTodoCard({
-                    item,
-                    label: null,
-                    action: null,
-                    storyTargetId: null,
-                    muted: true,
-                  }),
-                ),
-              ],
-            },
-          ]),
-    ],
-  });
 }
 
 export function renderChampionQuestion(props: {

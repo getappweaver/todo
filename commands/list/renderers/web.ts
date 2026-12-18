@@ -1,10 +1,19 @@
 import type { PluginAgentDefaults } from '@src/core/plugin';
 import type { WebRenderContext } from '@src/system/render-context';
+import { WEB_FRAGMENT_MAX_BYTES } from '@src/web/fragment-protocol';
 import { registerWebFragment } from '@src/web/fragments';
 import type { WebAction, WebNode, WebNodeRoot } from '@src/web/ui-schema';
 
+import {
+  isActiveTodoStatus,
+  todoAttachmentScopeRefreshKey,
+  todoBranchRefreshKey,
+  todoItemRefreshKey,
+  todoParentRefreshKey,
+} from '../../../db/live-status';
 import type { TodoAiSettings } from '../../../settings';
 
+import type { ChampionScope } from '../../duel/representation';
 import {
   buildTodoTree,
   renderTodoTreeItems,
@@ -12,7 +21,25 @@ import {
 } from '../../shared/tree-view';
 import { descriptionNodes } from '../../show/renderers/web';
 
-import type { ListItem, ListRepresentation } from '../representation/schema';
+import type {
+  ListItem,
+  ListRepresentation as BaseListRepresentation,
+} from '../representation/schema';
+
+type ListRepresentation = BaseListRepresentation & {
+  listRefreshKey?: string;
+  rowBranchRefreshKey?: string;
+  childBranchRefreshKey?: string;
+  inlinePicker?: boolean;
+  branchPickAction?: WebAction;
+  pickAction?: WebAction;
+  keepWinner?: boolean;
+  hasDirectAttachment?: (id: number) => boolean;
+  isSessionOpen?: (id: number) => boolean;
+  readStatus?: (id: number) => ListItem['status'] | null;
+  readItem?: (id: number) => ListItem | null;
+  hasLiveStatus?: (id: number) => boolean;
+};
 
 /** Matches `WebRefreshSchema` (list re-fetch after a mutating action). */
 type WebRefreshPayload = {
@@ -39,18 +66,25 @@ type BuildFocusedScopeWebNodeProps = {
 type TodoListFilterStatus = 'pending' | 'in_progress' | 'done';
 
 type TodoListWebContext = WebRenderContext & {
+  readList?: () => BaseListRepresentation;
+  readChampionScope?: (parentId: number) => ChampionScope;
   aiSettings?: TodoAiSettings;
   agentDefaults?: PluginAgentDefaults;
   effectiveModel?: string;
   focusedTodoId?: number | null;
+  scopeNotice?: string;
   allowFragments?: boolean;
+  hasDirectAttachment?: ListRepresentation['hasDirectAttachment'];
+  isSessionOpen?: ListRepresentation['isSessionOpen'];
+  readStatus?: ListRepresentation['readStatus'];
+  readItem?: ListRepresentation['readItem'];
+  hasLiveStatus?: ListRepresentation['hasLiveStatus'];
 };
 
 const TODO_TEXT_STATUS: Record<ListItem['status'], string> = {
   pending: '[ ]',
   in_progress: '[~]',
   done: '[x]',
-  cancelled: '[-]',
 };
 
 const TODO_LIST_FILTER_STATUSES: Array<{
@@ -70,7 +104,6 @@ const DEFAULT_TODO_LIST_FILTER_STATUSES: TodoListFilterStatus[] = [
 const STATUS_FILTER_REVEAL_ID = 'todo-list-status-filter';
 const AI_PROMPT_COLLAPSED_TOGGLE_KEY = 'todo-ai-prompt-collapsed';
 const ROOT_ADD_REVEAL_ID = 'todo-inline-add-root';
-const SKIP_PRIORITIZE_REFRESH_OPTION = '__storySkipPrioritizeRefresh';
 
 const todoListStylesheet = {
   id: 'todo-list-web',
@@ -90,8 +123,17 @@ const todoListStylesheet = {
       gap: 0.25rem;
     }
 
+    .todo-tree-children:has(> .todo-branch-pick-header) {
+      border: 1px solid var(--color-border);
+      padding: 0.25rem;
+    }
+
     .web-row.todo-item-row .web-text.todo-item-title {
       margin-top: 0.1rem;
+    }
+
+    .web-row.todo-item-row--session-open .web-text.todo-item-title {
+      font-style: italic;
     }
 
     .web-row.todo-item-row--champion .web-text.todo-item-title {
@@ -118,7 +160,8 @@ const todoListStylesheet = {
       white-space: nowrap;
     }
 
-    .web-button.todo-details-trigger {
+    .web-button.todo-details-trigger,
+    .web-button.todo-attachment-trigger {
       padding: 0;
       min-width: auto;
       background: transparent;
@@ -127,6 +170,22 @@ const todoListStylesheet = {
       font-size: 0.85rem;
       line-height: 1;
       cursor: pointer;
+    }
+
+    .web-button.todo-attachment-trigger--open {
+      filter: drop-shadow(0 0 0.2rem color-mix(in srgb, var(--color-warning) 55%, transparent));
+    }
+
+    .todo-attachment-indicator {
+      position: relative;
+      flex: 0 0 auto;
+    }
+
+    .todo-attachment-badge {
+      position: absolute;
+      inset-block-start: -0.35rem;
+      inset-inline-end: -0.35rem;
+      pointer-events: none;
     }
 
     .web-overflow-trigger.todo-status-trigger {
@@ -170,6 +229,18 @@ const todoListStylesheet = {
       padding: 0.55rem;
       border-left: 2px solid color-mix(in srgb, var(--color-warning) 70%, transparent);
       background: color-mix(in srgb, var(--color-surface-alt) 92%, var(--color-warning) 8%);
+    }
+
+    .web-row.todo-inline-add-status {
+      margin-top: 0.1rem;
+    }
+
+    .web-row.todo-inline-add-status .web-select {
+      flex: 0 0 auto;
+    }
+
+    .web-row.todo-inline-add-status .web-select__input {
+      padding: 0.3rem 0.4rem;
     }
 
     .web-form.todo-inline-ask-prioritization {
@@ -372,57 +443,6 @@ function listRefresh(representation: ListRepresentation): WebRefreshPayload {
   };
 }
 
-function prioritizeRefresh(
-  representation: ListRepresentation,
-): WebRefreshPayload {
-  const rootId = representation.data.scope?.rootId ?? null;
-  const returnRoot = rootId ?? 'root';
-
-  return {
-    command: representation.meta.command,
-    subcommand: 'pick',
-    arguments: {
-      ...(rootId === null ? {} : { parentId: rootId }),
-      duelArgs: ['web', 'prioritizeFlow', 'returnRoot', String(returnRoot)],
-    },
-    options: {},
-  };
-}
-
-function activeSiblingCount(
-  representation: ListRepresentation,
-  parentId: number | null,
-): number {
-  return representation.data.items.filter(
-    (item) => item.parentId === parentId && item.status !== 'done',
-  ).length;
-}
-
-function siblingGroupRefresh(params: {
-  representation: ListRepresentation;
-  parentId: number | null;
-  activeDelta: number;
-}): WebRefreshPayload {
-  if (
-    params.representation.data.listInvocation.options[
-      SKIP_PRIORITIZE_REFRESH_OPTION
-    ] === true
-  ) {
-    return listRefresh(params.representation);
-  }
-
-  if (
-    params.parentId !== null &&
-    activeSiblingCount(params.representation, params.parentId) +
-      params.activeDelta >=
-      2
-  ) {
-    return prioritizeRefresh(params.representation);
-  }
-
-  return listRefresh(params.representation);
-}
-
 function rowHighlightTargetId(itemId: number): string {
   return `todo-row-${itemId}`;
 }
@@ -432,11 +452,7 @@ function listRefreshHighlightingCreatedTodo(
   underParentId: number | null,
 ): WebRefreshPayload {
   return {
-    ...siblingGroupRefresh({
-      representation,
-      parentId: underParentId,
-      activeDelta: 1,
-    }),
+    ...listRefresh(representation),
     highlightTargetIdFromOutput: {
       pattern: 'Todo created: #(\\d+)',
       template: 'todo-row-$1',
@@ -451,20 +467,20 @@ function listRefreshHighlightingTodo(
   representation: ListRepresentation,
   itemId: number,
 ): WebRefreshPayload {
-  const item = representation.data.items.find(
-    (candidate) => candidate.id === itemId,
-  );
-
   return {
-    ...(item
-      ? siblingGroupRefresh({
-          representation,
-          parentId: item.parentId,
-          activeDelta: 0,
-        })
-      : prioritizeRefresh(representation)),
+    ...listRefresh(representation),
     highlightTargetIds: [rowHighlightTargetId(itemId)],
   };
+}
+
+function mutationRefresh(
+  representation: ListRepresentation,
+  fallback: WebRefreshPayload,
+) {
+  const key =
+    representation.rowBranchRefreshKey ?? representation.listRefreshKey;
+
+  return key ? { refreshFragmentKey: key } : { refresh: fallback };
 }
 
 function listRefreshHighlightingMovedTodo(
@@ -1148,6 +1164,24 @@ function buildInlineTodoAddForm({
     underParentId,
   );
 
+  const key =
+    underParentId === null
+      ? representation.listRefreshKey
+      : (representation.childBranchRefreshKey ??
+        representation.rowBranchRefreshKey ??
+        representation.listRefreshKey);
+
+  const pickerTarget =
+    representation.inlinePicker &&
+    representation.listRefreshKey &&
+    underParentId !== null &&
+    representation.data.items.some(
+      (item) =>
+        item.parentId === underParentId && isActiveTodoStatus(item.status),
+    )
+      ? `${representation.listRefreshKey}:${underParentId}`
+      : undefined;
+
   const command = representation.meta.command;
 
   return {
@@ -1157,6 +1191,7 @@ function buildInlineTodoAddForm({
       className: 'web-form web-form--stacked todo-inline-add-form',
       revealId,
       hiddenUntilRevealed: true,
+      formOptionFieldNames: ['status'],
       action: {
         type: 'command',
         command,
@@ -1164,7 +1199,25 @@ function buildInlineTodoAddForm({
         arguments: { text: '' },
         options: underParentId === null ? {} : { under: underParentId },
         recordInTimeline: false,
-        refresh,
+        ...(key
+          ? {
+              refreshFragmentKey: key,
+              ...(representation.listRefreshKey &&
+              key !== representation.listRefreshKey
+                ? { fallbackRefreshFragmentKey: representation.listRefreshKey }
+                : {}),
+              expandTreeItemIds: refresh.expandTreeItemIds,
+              ...(pickerTarget
+                ? {
+                    revealAfterFragmentRefresh: {
+                      targetId: pickerTarget,
+                      outputPattern: '^Todo created: #\\d+',
+                      clearTreeFilter: true,
+                    },
+                  }
+                : {}),
+            }
+          : { refresh }),
       },
     },
     children: [
@@ -1191,6 +1244,37 @@ function buildInlineTodoAddForm({
           autoFocus: true,
           storyTargetId: 'todo-add-text',
         },
+      },
+      {
+        type: 'element',
+        tag: 'row',
+        props: {
+          className: 'todo-inline-add-status',
+          gap: 'sm',
+          itemAlign: 'center',
+        },
+        children: [
+          {
+            type: 'element',
+            tag: 'text',
+            props: { tone: 'muted', size: 'sm' },
+            children: [{ type: 'text', value: 'Status' }],
+          },
+          {
+            type: 'element',
+            tag: 'select',
+            props: {
+              formFieldName: 'status',
+              value: 'pending',
+              choices: ['pending', 'in_progress', 'done'],
+              choiceLabels: {
+                pending: 'Pending',
+                in_progress: 'In progress',
+                done: 'Done',
+              },
+            },
+          },
+        ],
       },
       {
         type: 'element',
@@ -1241,7 +1325,10 @@ function buildInlineTodoUpdateForm({
         arguments: { id: item.id, field: 'todo', value: '' },
         options: {},
         recordInTimeline: false,
-        refresh: listRefreshHighlightingTodo(representation, item.id),
+        ...mutationRefresh(
+          representation,
+          listRefreshHighlightingTodo(representation, item.id),
+        ),
       },
     },
     children: [
@@ -1311,7 +1398,10 @@ function buildInlineTodoMoveForm(
         arguments: { id: item.id },
         options: {},
         recordInTimeline: false,
-        refresh: listRefreshHighlightingMovedTodo(representation, item.id),
+        ...mutationRefresh(
+          { ...representation, rowBranchRefreshKey: undefined },
+          listRefreshHighlightingMovedTodo(representation, item.id),
+        ),
       },
     },
     children: [
@@ -1449,10 +1539,6 @@ export function buildFocusedScopeWebNode(
   };
 }
 
-function scoreLabel(): string | undefined {
-  return undefined;
-}
-
 function setTodoPendingAction(
   representation: ListRepresentation,
   item: ListItem,
@@ -1471,7 +1557,7 @@ function setTodoPendingAction(
     },
     options: {},
     recordInTimeline: false,
-    refresh,
+    ...statusActionRefresh({ representation, item, fallback: refresh }),
   };
 }
 
@@ -1486,7 +1572,11 @@ function setTodoInProgressAction(
     arguments: { id: item.id },
     options: {},
     recordInTimeline: false,
-    refresh: listRefreshHighlightingTodo(representation, item.id),
+    ...statusActionRefresh({
+      representation,
+      item,
+      fallback: listRefreshHighlightingTodo(representation, item.id),
+    }),
   };
 }
 
@@ -1494,17 +1584,11 @@ function childRemovedRefresh(
   representation: ListRepresentation,
   item: ListItem,
 ): WebRefreshPayload {
-  if (item.parentId === null) {
-    return prioritizeRefresh(representation);
-  }
-
   return {
-    ...siblingGroupRefresh({
-      representation,
-      parentId: item.parentId,
-      activeDelta: item.status === 'done' ? 0 : -1,
-    }),
-    highlightTargetIds: [rowHighlightTargetId(item.parentId)],
+    ...listRefresh(representation),
+    ...(item.parentId === null
+      ? {}
+      : { highlightTargetIds: [rowHighlightTargetId(item.parentId)] }),
   };
 }
 
@@ -1512,6 +1596,20 @@ function setTodoDoneAction(
   representation: ListRepresentation,
   item: ListItem,
 ): WebAction {
+  const { listRefreshKey, rowBranchRefreshKey } = representation;
+  const parentId = item.parentId;
+
+  const needsReplacement =
+    representation.inlinePicker &&
+    (item.isChampion || representation.keepWinner) &&
+    parentId !== null &&
+    representation.data.items.filter(
+      (sibling) =>
+        sibling.parentId === parentId &&
+        sibling.id !== item.id &&
+        isActiveTodoStatus(sibling.status),
+    ).length >= 2;
+
   return {
     type: 'command',
     command: representation.meta.command,
@@ -1519,7 +1617,25 @@ function setTodoDoneAction(
     arguments: { id: item.id },
     options: {},
     recordInTimeline: false,
-    refresh: childRemovedRefresh(representation, item),
+    pendingUi: { presentation: 'none' },
+    ...mutationRefresh(
+      representation,
+      childRemovedRefresh(representation, item),
+    ),
+    ...(listRefreshKey &&
+    rowBranchRefreshKey &&
+    rowBranchRefreshKey !== listRefreshKey
+      ? { fallbackRefreshFragmentKey: listRefreshKey }
+      : {}),
+    ...(listRefreshKey && needsReplacement
+      ? {
+          revealAfterFragmentRefresh: {
+            targetId: `${listRefreshKey}:${parentId}`,
+            outputPattern: `^Todo #${item.id} marked done`,
+            loadVariantDirectly: true,
+          },
+        }
+      : {}),
   };
 }
 
@@ -1533,7 +1649,10 @@ function deleteTodoAction(
     subcommand: 'delete',
     arguments: { id: item.id },
     options: {},
-    refresh: childRemovedRefresh(representation, item),
+    ...mutationRefresh(
+      representation,
+      childRemovedRefresh(representation, item),
+    ),
   };
 }
 
@@ -1541,13 +1660,20 @@ function focusTodoAction(
   representation: ListRepresentation,
   item: ListItem,
 ): WebAction {
+  return listScopeAction(representation, item.id);
+}
+
+function listScopeAction(
+  representation: ListRepresentation,
+  rootId: number | null,
+): WebAction {
   return {
     type: 'command',
     command: representation.meta.command,
-    subcommand: 'focus',
-    arguments: { id: item.id },
-    options: {},
-    refresh: listRefresh(representation),
+    subcommand: 'list',
+    arguments: { rootId },
+    options: representation.data.listInvocation.options,
+    recordInTimeline: false,
   };
 }
 
@@ -1736,6 +1862,32 @@ function visibleTodoBoardText(representation: ListRepresentation): string {
     .join('\n');
 }
 
+type MoveSiblingActionProps = {
+  representation: ListRepresentation;
+  item: ListItem;
+  direction: 'up' | 'down';
+};
+
+function moveSiblingAction({
+  representation,
+  item,
+  direction,
+}: MoveSiblingActionProps): WebAction {
+  return {
+    type: 'command',
+    command: representation.meta.command,
+    subcommand: 'move',
+    arguments: { id: item.id },
+    options: { [direction]: true },
+    recordInTimeline: false,
+    pendingUi: { presentation: 'none' },
+    ...mutationRefresh(
+      representation,
+      listRefreshHighlightingTodo(representation, item.id),
+    ),
+  };
+}
+
 function renderTodoRowActionsMenu(
   representation: ListRepresentation,
   item: ListItem,
@@ -1748,6 +1900,34 @@ function renderTodoRowActionsMenu(
 
   const copySubtree =
     !paged || Buffer.byteLength(subtreeText) <= TODO_COPY_BYTES;
+
+  const activeSiblings =
+    item.parentId !== null &&
+    item.status !== 'done' &&
+    representation.data.view === 'tree' &&
+    representation.data.listInvocation.options.champion !== true &&
+    !hasExplicitStatusFilter(representation)
+      ? representation.data.items.filter(
+          (sibling) =>
+            sibling.parentId === item.parentId && sibling.status !== 'done',
+        )
+      : [];
+
+  const siblingIndex = activeSiblings.findIndex(
+    (sibling) => sibling.id === item.id,
+  );
+
+  const pinnedFirst =
+    item.parentId !== null && activeSiblings[0]?.isChampion === true;
+
+  const isPinnedWinner = pinnedFirst && siblingIndex === 0;
+
+  const canMoveUp = siblingIndex > 0 && !(pinnedFirst && siblingIndex === 1);
+
+  const canMoveDown =
+    siblingIndex >= 0 &&
+    siblingIndex < activeSiblings.length - 1 &&
+    !isPinnedWinner;
 
   return {
     type: 'element',
@@ -1790,7 +1970,9 @@ function renderTodoRowActionsMenu(
         props: {
           label: 'Pick a winner',
           storyTargetId: `todo-duel-${item.id}`,
-          action: duelTodoAction(representation, item),
+          action:
+            representation.branchPickAction ??
+            duelTodoAction(representation, item),
         },
       },
       {
@@ -1825,6 +2007,14 @@ function renderTodoRowActionsMenu(
         type: 'element',
         tag: 'menuItem',
         props: {
+          label: 'Session attachment…',
+          action: sessionAttachmentAction(representation, item.id),
+        },
+      },
+      {
+        type: 'element',
+        tag: 'menuItem',
+        props: {
           label: 'Update…',
           action: revealInlineAddFormAction(
             inlineUpdateRevealId(item.id),
@@ -1832,6 +2022,38 @@ function renderTodoRowActionsMenu(
           ),
         },
       },
+      ...(canMoveUp
+        ? [
+            {
+              type: 'element' as const,
+              tag: 'menuItem' as const,
+              props: {
+                label: 'Move up',
+                action: moveSiblingAction({
+                  representation,
+                  item,
+                  direction: 'up',
+                }),
+              },
+            },
+          ]
+        : []),
+      ...(canMoveDown
+        ? [
+            {
+              type: 'element' as const,
+              tag: 'menuItem' as const,
+              props: {
+                label: 'Move down',
+                action: moveSiblingAction({
+                  representation,
+                  item,
+                  direction: 'down',
+                }),
+              },
+            },
+          ]
+        : []),
       {
         type: 'element',
         tag: 'menuItem',
@@ -1856,12 +2078,79 @@ function renderTodoRowActionsMenu(
   };
 }
 
-function renderTodoItemRow(
+function sessionAttachmentAction(
+  representation: ListRepresentation,
+  id: number,
+): WebAction {
+  return {
+    type: 'command',
+    command: representation.meta.command,
+    subcommand: 'assignment',
+    arguments: { id },
+    options: {},
+    surface: 'modal',
+    modalTitle: 'Session attachment',
+    recordInTimeline: false,
+  };
+}
+
+type RenderAttachmentIndicatorProps = {
+  action: WebAction;
+  badgeCount: number | null;
+  sessionOpen: boolean;
+};
+
+function renderAttachmentIndicator({
+  action,
+  badgeCount,
+  sessionOpen,
+}: RenderAttachmentIndicatorProps): WebNode {
+  const label = sessionOpen
+    ? 'Session attached and open — manage attachment'
+    : 'Session attached — manage attachment';
+
+  return {
+    type: 'element',
+    tag: 'row',
+    renderKey: 'session-attachment-indicator',
+    props: { className: 'todo-attachment-indicator' },
+    children: [
+      {
+        type: 'element',
+        tag: 'button',
+        props: {
+          label: '🔗',
+          ariaLabel: label,
+          title: label,
+          className: `todo-attachment-trigger${sessionOpen ? ' todo-attachment-trigger--open' : ''}`,
+          stopPropagation: true,
+          action,
+        },
+      },
+      ...(badgeCount !== null && badgeCount > 0
+        ? [
+            {
+              type: 'element' as const,
+              tag: 'badge' as const,
+              props: {
+                label: String(badgeCount),
+                size: 'sm' as const,
+                className: 'todo-attachment-badge',
+              },
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+function renderTodoItemRowInner(
   representation: ListRepresentation,
   item: ListItem,
   paged: boolean,
 ): WebNode {
   const title = `${item.isPriorityWinner ? '🏆 ' : ''}${item.text}`;
+  const sessionOpen = representation.isSessionOpen?.(item.id) === true;
 
   const mainChildren: WebNode[] = [
     {
@@ -1888,17 +2177,13 @@ function renderTodoItemRow(
             },
           ],
         },
-        ...(scoreLabel()
+        ...(representation.hasDirectAttachment?.(item.id)
           ? [
-              {
-                type: 'element' as const,
-                tag: 'badge' as const,
-                props: {
-                  label: scoreLabel()!,
-                  tone: 'muted' as const,
-                  size: 'sm' as const,
-                },
-              },
+              renderAttachmentIndicator({
+                action: sessionAttachmentAction(representation, item.id),
+                badgeCount: null,
+                sessionOpen,
+              }),
             ]
           : []),
         ...(item.description?.trim()
@@ -1940,7 +2225,10 @@ function renderTodoItemRow(
     props: {
       className: [
         'todo-item-row',
-        item.isChampion ? 'todo-item-row--champion' : null,
+        sessionOpen ? 'todo-item-row--session-open' : null,
+        item.isChampion || representation.keepWinner
+          ? 'todo-item-row--champion'
+          : null,
         item.isPriorityWinner ? 'todo-item-row--winner' : null,
       ]
         .filter((value): value is string => value !== null)
@@ -1948,58 +2236,7 @@ function renderTodoItemRow(
       storyTargetId: `todo-row-${item.id}`,
     },
     children: [
-      {
-        type: 'element',
-        tag: 'overflowMenu',
-        props: {
-          label: 'Set todo status',
-          checked: item.status === 'done',
-          ...(item.status === 'in_progress' ? { indeterminate: true } : {}),
-          className: 'todo-status-trigger web-checkbox--retro',
-          ui: 'todo-status-menu',
-        },
-        children: [
-          ...(item.status === 'pending'
-            ? []
-            : [
-                {
-                  type: 'element' as const,
-                  tag: 'menuItem' as const,
-                  props: {
-                    label: 'Set as pending',
-                    action: setTodoPendingAction(representation, item),
-                  },
-                  children: statusOptionChildren('pending', 'Pending'),
-                },
-              ]),
-          ...(item.status === 'in_progress'
-            ? []
-            : [
-                {
-                  type: 'element' as const,
-                  tag: 'menuItem' as const,
-                  props: {
-                    label: 'Set as in progress',
-                    action: setTodoInProgressAction(representation, item),
-                  },
-                  children: statusOptionChildren('in_progress', 'In Progress'),
-                },
-              ]),
-          ...(item.status === 'done'
-            ? []
-            : [
-                {
-                  type: 'element' as const,
-                  tag: 'menuItem' as const,
-                  props: {
-                    label: 'Set as done',
-                    action: setTodoDoneAction(representation, item),
-                  },
-                  children: statusOptionChildren('done', 'Done'),
-                },
-              ]),
-        ],
-      },
+      renderTodoStatusMenu(representation, item),
       {
         type: 'element',
         tag: 'stack',
@@ -2007,6 +2244,149 @@ function renderTodoItemRow(
         children: mainChildren,
       },
       renderTodoRowActionsMenu(representation, item, paged),
+      ...(representation.pickAction
+        ? [linkButton('Pick', representation.pickAction)]
+        : []),
+    ],
+  };
+}
+
+function itemFragmentKey(
+  representation: ListRepresentation,
+  item: ListItem,
+): string | undefined {
+  if (!representation.readItem) {
+    return undefined;
+  }
+
+  if (
+    representation.hasLiveStatus?.(item.id)
+  ) {
+    return todoItemRefreshKey(item.id);
+  }
+
+  return representation.listRefreshKey
+    ? `${representation.listRefreshKey}:item:${item.id}`
+    : undefined;
+}
+
+function renderTodoItemRow(
+  representation: ListRepresentation,
+  item: ListItem,
+  paged: boolean,
+): WebNode {
+  const readItem = representation.readItem;
+  const key = itemFragmentKey(representation, item);
+
+  if (!readItem || !key) {
+    return renderTodoItemRowInner(representation, item, paged);
+  }
+
+  return {
+    type: 'element',
+    tag: 'fragment',
+    renderKey: todoItemRefreshKey(item.id),
+    props: {
+      fragmentId: registerWebFragment((signal) => {
+        signal.throwIfAborted();
+
+        const latest = readItem(item.id);
+
+        return {
+          nodes: latest
+            ? [renderTodoItemRowInner(representation, latest, paged)]
+            : [],
+        };
+      }),
+      fragmentRefreshKey: key,
+      ...(representation.hasLiveStatus?.(item.id)
+        ? {}
+        : { fragmentRefreshLocal: true }),
+    },
+    children: [renderTodoItemRowInner(representation, item, paged)],
+  };
+}
+
+type StatusActionRefreshProps = {
+  representation: ListRepresentation;
+  item: ListItem;
+  fallback: WebRefreshPayload;
+};
+
+function statusActionRefresh({
+  representation,
+  item,
+  fallback,
+}: StatusActionRefreshProps) {
+  const key = itemFragmentKey(representation, item);
+
+  if (!key) {
+    return mutationRefresh(representation, fallback);
+  }
+
+  return {
+    pendingUi: { presentation: 'entity' as const },
+    ...(representation.hasLiveStatus?.(item.id)
+      ? {}
+      : { refreshFragmentKey: key }),
+  };
+}
+
+function renderTodoStatusMenu(
+  representation: ListRepresentation,
+  item: ListItem,
+): WebNode {
+  return {
+    type: 'element',
+    tag: 'overflowMenu',
+    renderKey: `todo-status-menu:${item.id}`,
+    props: {
+      label: 'Set todo status',
+      checked: item.status === 'done',
+      ...(item.status === 'in_progress' ? { indeterminate: true } : {}),
+      className: 'todo-status-trigger web-checkbox--retro',
+      ui: 'todo-status-menu',
+    },
+    children: [
+      ...(item.status === 'pending'
+        ? []
+        : [
+            {
+              type: 'element' as const,
+              tag: 'menuItem' as const,
+              props: {
+                label: 'Set as pending',
+                action: setTodoPendingAction(representation, item),
+              },
+              children: statusOptionChildren('pending', 'Pending'),
+            },
+          ]),
+      ...(item.status === 'in_progress'
+        ? []
+        : [
+            {
+              type: 'element' as const,
+              tag: 'menuItem' as const,
+              props: {
+                label: 'Set as in progress',
+                action: setTodoInProgressAction(representation, item),
+              },
+              children: statusOptionChildren('in_progress', 'In Progress'),
+            },
+          ]),
+      ...(item.status === 'done'
+        ? []
+        : [
+            {
+              type: 'element' as const,
+              tag: 'menuItem' as const,
+              props: {
+                label: 'Set as done',
+                action: setTodoDoneAction(representation, item),
+              },
+              children: statusOptionChildren('done', 'Done'),
+            },
+          ]),
     ],
   };
 }
@@ -2032,7 +2412,7 @@ function renderTreeItemBody(
       placeholder: 'New child todo',
     }),
     buildInlineTodoAddForm({
-      representation,
+      representation: { ...representation, childBranchRefreshKey: undefined },
       revealId: inlineAddRevealId(item.id, 'sibling'),
       underParentId: item.parentId,
       placeholder: 'New sibling todo',
@@ -2096,18 +2476,23 @@ function nodeBytes(node: WebNode): number {
 function todoFragment(props: {
   label: string;
   autoLoad: boolean;
+  autoLoadOnly?: true;
+  continuation?: true;
   revealId: string | null;
   read: (signal: AbortSignal) => WebNode[];
 }): WebNode {
   return {
     type: 'element',
     tag: 'fragment',
+    ...(props.continuation ? { renderKey: 'todo-page-continuation' } : {}),
     props: {
       fragmentId: registerWebFragment((signal) => ({
         nodes: props.read(signal),
       })),
       label: props.label,
       ...(props.autoLoad ? { fragmentAutoLoad: true } : {}),
+      ...(props.autoLoadOnly ? { fragmentAutoLoadOnly: true } : {}),
+      ...(props.continuation ? { fragmentContinuation: true } : {}),
       ...(props.revealId
         ? { revealId: props.revealId, hiddenUntilRevealed: true }
         : {}),
@@ -2157,7 +2542,9 @@ function renderTodoPage<T>({
     nodes.push(
       todoFragment({
         label: 'Load more',
-        autoLoad: false,
+        autoLoad: true,
+        autoLoadOnly: true,
+        continuation: true,
         revealId: null,
         read: (signal) =>
           renderTodoPage({ rows, index, render, fallback, signal }),
@@ -2178,13 +2565,105 @@ function oversizedTodoRow(
   );
 }
 
+type BranchPickMode = {
+  scope: ChampionScope;
+  candidateIds: Set<number>;
+  targetId: string;
+  listRefreshKey: string | undefined;
+  commandAlias: string;
+};
+
+function branchWinnerId(scope: ChampionScope): number | null {
+  return scope.currentChampionId ?? scope.previousChampionId;
+}
+
+function branchPickCommand(
+  mode: BranchPickMode,
+  candidate: number | null,
+): WebAction {
+  return {
+    type: 'command',
+    command: mode.commandAlias,
+    subcommand: 'pick',
+    arguments: {
+      parentId: mode.scope.parentId,
+      duelArgs:
+        candidate === null
+          ? ['web', 'branchSkip', mode.scope.scopeHash]
+          : [
+              'web',
+              candidate === branchWinnerId(mode.scope)
+                ? 'branchKeep'
+                : 'branchPick',
+              mode.scope.scopeHash,
+              String(candidate),
+            ],
+    },
+    options: {},
+    recordInTimeline: false,
+    pendingUi: { presentation: 'entity' },
+    refreshFragmentKey: mode.listRefreshKey ?? mode.targetId,
+    ...(mode.listRefreshKey
+      ? { hideRevealOnFragmentApply: mode.targetId }
+      : {}),
+  };
+}
+
+function branchPickControls(mode: BranchPickMode): WebNode {
+  const canPick = mode.candidateIds.size >= 2;
+  const winnerId = branchWinnerId(mode.scope);
+
+  const action: WebAction =
+    winnerId !== null || canPick
+      ? branchPickCommand(mode, winnerId)
+      : { type: 'hideReveal', targetId: mode.targetId };
+
+  return {
+    type: 'element',
+    tag: 'row',
+    renderKey: 'todo-branch-pick-controls',
+    props: {
+      gap: 'xs',
+      itemAlign: 'center',
+      className: 'todo-branch-pick-header',
+    },
+    children: [
+      linkButton(winnerId === null ? 'Skip' : 'Keep', action),
+      {
+        type: 'text',
+        value: canPick
+          ? 'Pick a branch winner'
+          : 'Need at least two visible active subtasks to pick a winner.',
+      },
+    ],
+  };
+}
+
 function renderTodoTreePage(props: {
   representation: ListRepresentation;
   tree: TodoTreeNode<ListItem>[];
   focusedTodoId: number | null;
+  readBranchList: (() => BaseListRepresentation) | null;
+  viewKey: string | undefined;
+  readChampionScope: TodoListWebContext['readChampionScope'];
+  refreshInBranch: boolean;
 }): WebNode[] {
-  const { representation, tree, focusedTodoId } = props;
+  const {
+    representation,
+    tree,
+    focusedTodoId,
+    readBranchList,
+    viewKey,
+    readChampionScope,
+    refreshInBranch,
+  } = props;
+
   const expanded = new Set<number>();
+
+  const branches = new Map<
+    number,
+    { fragment: WebNode; action: WebAction | undefined }
+  >();
 
   const itemsById = new Map(
     representation.data.items.map((item) => [item.id, item]),
@@ -2200,27 +2679,187 @@ function renderTodoTreePage(props: {
     parent = itemsById.get(parent)?.parentId ?? null;
   }
 
-  const renderTreeRow = (
-    node: TodoTreeNode<ListItem>,
-    minimal: boolean,
-  ): WebNode =>
-    renderTodoTreeItems({
+  function branchFor(node: TodoTreeNode<ListItem>) {
+    const { item, children } = node;
+    const existing = branches.get(item.id);
+
+    if (existing) {
+      return existing;
+    }
+
+    const branchKey =
+      viewKey && readBranchList ? `${viewKey}:${item.id}` : undefined;
+
+    const branchRootId = ((): number => {
+      let current = item;
+
+      while (current.parentId !== null) {
+        const parent = itemsById.get(current.parentId);
+
+        if (!parent) {
+          break;
+        }
+
+        current = parent;
+      }
+
+      return current.id;
+    })();
+
+    const liveBranchKey = representation.hasLiveStatus?.(item.id)
+      ? todoBranchRefreshKey(branchRootId)
+      : undefined;
+
+    const readBranch = (signal: AbortSignal, picking: boolean): WebNode[] => {
+      signal.throwIfAborted();
+      const latest = readBranchList?.();
+      let rows = children;
+
+      if (latest) {
+        const pending = buildTodoTree({
+          items: latest.data.items,
+          startIndex: 0,
+        }).nodes;
+
+        let current = pending.pop();
+
+        while (current && current.item.id !== item.id) {
+          pending.push(...current.children);
+          current = pending.pop();
+        }
+
+        rows = current?.children ?? [];
+      }
+
+      const scope =
+        picking && branchKey ? readChampionScope?.(item.id) : undefined;
+
+      const visibleIds = new Set(rows.map((row) => row.item.id));
+
+      const mode =
+        scope && branchKey
+          ? {
+              scope,
+              candidateIds: new Set(
+                scope.children
+                  .filter((child) => visibleIds.has(child.id))
+                  .map((child) => child.id),
+              ),
+              targetId: branchKey,
+              listRefreshKey: representation.listRefreshKey,
+              commandAlias: representation.meta.command,
+            }
+          : null;
+
+      const nodes = page({
+        rows,
+        signal,
+        branchView: {
+          ...representation,
+          ...latest,
+          rowBranchRefreshKey: refreshInBranch
+            ? (liveBranchKey ?? branchKey)
+            : undefined,
+        },
+        mode,
+      });
+
+      return mode ? [branchPickControls(mode), ...nodes] : nodes;
+    };
+
+    const variantId =
+      branchKey && readChampionScope
+        ? registerWebFragment((signal) => ({ nodes: readBranch(signal, true) }))
+        : undefined;
+
+    const action: WebAction | undefined =
+      branchKey && variantId
+        ? {
+            type: 'reveal',
+            targetId: branchKey,
+            expandTreeItemIds: [`todo-tree-item-${item.id}`],
+            clearTreeFilter: true,
+          }
+        : undefined;
+
+    const fragment: WebNode = {
+      type: 'element',
+      tag: 'fragment',
+      renderKey: `todo-children-${item.id}`,
+      props: {
+        fragmentId: registerWebFragment((signal) => ({
+          nodes: readBranch(signal, false),
+        })),
+        fragmentAutoLoad: true,
+        fragmentAutoLoadOnly: true,
+        ...(liveBranchKey
+          ? { fragmentRefreshKey: liveBranchKey }
+          : branchKey
+            ? { fragmentRefreshKey: branchKey, fragmentRefreshLocal: true }
+            : {}),
+        ...(branchKey && variantId
+          ? { fragmentVariant: { revealId: branchKey, fragmentId: variantId } }
+          : {}),
+      },
+    };
+
+    const branch = { fragment, action };
+    branches.set(item.id, branch);
+
+    return branch;
+  }
+
+  type TreeRowProps = {
+    node: TodoTreeNode<ListItem>;
+    minimal: boolean;
+    branchView: ListRepresentation;
+    mode: BranchPickMode | null;
+  };
+
+  const renderTreeRowContent = ({
+    node,
+    minimal,
+    branchView,
+    mode,
+  }: TreeRowProps): WebNode => {
+    const branch = node.children.length > 0 ? branchFor(node) : null;
+
+    const rowView = {
+      ...branchView,
+      keepWinner: mode !== null && node.item.id === branchWinnerId(mode.scope),
+      branchPickAction: branch?.action,
+      childBranchRefreshKey:
+        refreshInBranch && branch && viewKey
+          ? `${viewKey}:${node.item.id}`
+          : undefined,
+      pickAction:
+        mode &&
+        mode.candidateIds.size >= 2 &&
+        node.item.id !== branchWinnerId(mode.scope) &&
+        mode.candidateIds.has(node.item.id)
+          ? branchPickCommand(mode, node.item.id)
+          : undefined,
+    };
+
+    const [row] = renderTodoTreeItems({
       nodes: [node],
       renderSummary: (item) =>
         minimal
-          ? oversizedTodoRow(representation, item)
-          : renderTreeItemSummary(representation, item, true),
+          ? {
+              type: 'element',
+              tag: 'row',
+              children: [
+                oversizedTodoRow(rowView, item),
+                ...(rowView.pickAction
+                  ? [linkButton('Pick', rowView.pickAction)]
+                  : []),
+              ],
+            }
+          : renderTreeItemSummary(rowView, item, true),
       renderBody: minimal
         ? null
-        : (item) => renderTreeItemBody(representation, item, true),
-      renderChildren: ({ children }) => [
-        todoFragment({
-          label: 'Load subtasks',
-          autoLoad: true,
-          revealId: null,
-          read: (signal) => page(children, signal),
-        }),
-      ],
+        : (item) => renderTreeItemBody(rowView, item, true),
+      renderChildren: () => (branch ? [branch.fragment] : []),
       itemIdPrefix: 'todo-tree-item-',
       itemUi: 'todo-tree-item',
       childrenClassName: 'todo-tree-children',
@@ -2228,48 +2867,212 @@ function renderTodoTreePage(props: {
       focusedItemId: focusedTodoId,
       storyTargetPrefix: 'todo-tree-toggle-',
       reorderIds: null,
-    })[0];
+    });
 
-  const page = (
-    rows: TodoTreeNode<ListItem>[],
-    signal: AbortSignal | null,
-  ): WebNode[] =>
+    return row.type === 'element'
+      ? { ...row, props: { ...row.props, autoLoadExpandedFragments: true } }
+      : row;
+  };
+
+  const renderTreeRow = (props: TreeRowProps): WebNode => {
+    const initial = renderTreeRowContent(props);
+
+    if (!readBranchList) {
+      return initial;
+    }
+
+    const id = props.node.item.id;
+    const key = todoParentRefreshKey(id);
+
+    return {
+      type: 'element',
+      tag: 'fragment',
+      renderKey: key,
+      props: {
+        fragmentRefreshKey: key,
+        fragmentId: registerWebFragment((signal) => {
+          signal.throwIfAborted();
+          const latest = readBranchList();
+
+          const pending = buildTodoTree({
+            items: latest.data.items,
+            startIndex: 0,
+          }).nodes;
+
+          let node = pending.pop();
+
+          while (node && node.item.id !== id) {
+            pending.push(...node.children);
+            node = pending.pop();
+          }
+
+          if (!node) {
+            return { nodes: [] };
+          }
+
+          // A new reader ID refreshes the child list if it is currently expanded.
+          branches.delete(id);
+
+          const refreshed = renderTreeRowContent({
+            ...props,
+            node,
+            branchView: { ...props.branchView, ...latest },
+          });
+
+          return {
+            nodes: [
+              Buffer.byteLength(JSON.stringify(refreshed)) <
+              WEB_FRAGMENT_MAX_BYTES - 1024
+                ? refreshed
+                : renderTreeRowContent({
+                    ...props,
+                    node: {
+                      ...node,
+                      item: { ...node.item, text: `#${id}`, description: null },
+                    },
+                    minimal: true,
+                  }),
+            ],
+          };
+        }),
+      },
+      children: [initial],
+    };
+  };
+
+  const page = ({
+    rows,
+    signal,
+    branchView,
+    mode,
+  }: {
+    rows: TodoTreeNode<ListItem>[];
+    signal: AbortSignal | null;
+    branchView: ListRepresentation;
+    mode: BranchPickMode | null;
+  }): WebNode[] =>
     renderTodoPage({
       rows,
       index: 0,
-      render: (row) => renderTreeRow(row, false),
+      render: (row) =>
+        renderTreeRow({ node: row, minimal: false, branchView, mode }),
       fallback: (row) =>
-        renderTreeRow(
-          {
+        renderTreeRow({
+          node: {
             ...row,
             item: { ...row.item, text: `#${row.item.id}`, description: null },
           },
-          true,
-        ),
+          minimal: true,
+          branchView,
+          mode,
+        }),
       signal,
     });
 
-  return page(tree, null);
+  return page({
+    rows: tree,
+    signal: null,
+    branchView: representation,
+    mode: null,
+  });
 }
 
+type RenderListProps = {
+  snapshot: BaseListRepresentation;
+  context: TodoListWebContext;
+  viewKey: string | undefined;
+  fragmentRead: boolean;
+  forcePaging: boolean;
+};
+
 export function renderListWeb(
-  representation: ListRepresentation,
+  snapshot: BaseListRepresentation,
   context: TodoListWebContext,
 ): WebNodeRoot {
+  const viewKey = context.readList
+    ? `todo:view:${crypto.randomUUID()}`
+    : undefined;
+
+  return renderList({
+    snapshot,
+    context,
+    viewKey,
+    fragmentRead: false,
+    forcePaging: false,
+  });
+}
+
+function renderList({
+  snapshot,
+  context,
+  viewKey,
+  fragmentRead,
+  forcePaging,
+}: RenderListProps): WebNodeRoot {
+  const statuses = normalizeStatusFilters(
+    snapshot.data.listInvocation.options.status,
+  );
+
+  const representation: ListRepresentation = {
+    ...snapshot,
+    ...(viewKey && !snapshot.data.prioritizing
+      ? { listRefreshKey: viewKey }
+      : {}),
+    inlinePicker:
+      snapshot.data.view === 'tree' &&
+      !!context.readChampionScope &&
+      snapshot.data.listInvocation.options.champion !== true,
+    ...(context.hasDirectAttachment
+      ? { hasDirectAttachment: context.hasDirectAttachment }
+      : {}),
+    ...(context.isSessionOpen ? { isSessionOpen: context.isSessionOpen } : {}),
+    ...(context.readStatus &&
+    !snapshot.data.prioritizing &&
+    statuses.includes('pending') &&
+    statuses.includes('in_progress')
+      ? {
+          readStatus: context.readStatus,
+          readItem: context.readItem,
+          hasLiveStatus: context.hasLiveStatus,
+        }
+      : {}),
+  };
+
   const treeChildren: WebNode[] = [];
+
+  if (!fragmentRead && context.scopeNotice) {
+    treeChildren.push({
+      type: 'element',
+      tag: 'text',
+      children: [{ type: 'text', value: context.scopeNotice }],
+    });
+  }
 
   const paged =
     context.allowFragments === true &&
     !representation.data.prioritizing &&
-    representation.data.items.length > TODO_PAGE_ROWS;
+    (representation.data.view === 'tree' ||
+      forcePaging ||
+      representation.data.items.length > TODO_PAGE_ROWS);
 
   if (representation.data.scope) {
-    treeChildren.push(
-      buildFocusedScopeWebNode({
-        commandAlias: representation.meta.command,
-        refresh: listRefresh(representation),
-      }),
-    );
+    treeChildren.push({
+      type: 'element',
+      tag: 'text',
+      props: { size: 'sm' },
+      children: [
+        {
+          type: 'element',
+          tag: 'button',
+          props: {
+            label: 'unfocus',
+            action: listScopeAction(representation, null),
+            className: 'web-button--link',
+          },
+        },
+        { type: 'text', value: ' to see the whole list' },
+      ],
+    });
   }
 
   const prioritizeButton = buildPrioritizeButton(representation);
@@ -2309,6 +3112,7 @@ export function renderListWeb(
       treeChildren.push({
         type: 'element',
         tag: 'tree',
+        renderKey: 'todo-list-tree',
         props: {
           gap: 'xs',
           ui: 'todo-tree',
@@ -2358,6 +3162,19 @@ export function renderListWeb(
               representation,
               tree,
               focusedTodoId: context.focusedTodoId ?? null,
+              viewKey,
+              readBranchList: context.readList ?? null,
+              readChampionScope:
+                representation.data.listInvocation.options.champion === true
+                  ? undefined
+                  : context.readChampionScope,
+              refreshInBranch:
+                !!representation.listRefreshKey &&
+                !canCopyBoard &&
+                !statuses.includes('done') &&
+                !hasExplicitStatusFilter(representation) &&
+                representation.data.listInvocation.options.champion !== true &&
+                representation.data.listInvocation.options.level == null,
             })
           : renderTodoTreeItems({
               nodes: tree,
@@ -2407,13 +3224,64 @@ export function renderListWeb(
     );
   }
 
-  treeChildren.push(buildRootTodoAddControls(representation));
-  treeChildren.push(buildListAiCommandForm(representation, context));
+  if (!fragmentRead) {
+    const readList = context.readList;
+
+    if (representation.listRefreshKey && readList) {
+      const children = treeChildren.splice(0);
+
+      treeChildren.push({
+        type: 'element',
+        tag: 'fragment',
+        renderKey: 'todo-filtered-list',
+        props: {
+          fragmentRefreshKey: representation.listRefreshKey,
+          fragmentRefreshLocal: true,
+          fragmentId: registerWebFragment((signal) => {
+            signal.throwIfAborted();
+
+            const latest = readList();
+
+            const renderSection = (forcePaging: boolean) => {
+              const rendered = renderList({
+                snapshot: latest,
+                context,
+                viewKey,
+                fragmentRead: true,
+                forcePaging,
+              });
+
+              return {
+                nodes:
+                  rendered.tree.type === 'element'
+                    ? (rendered.tree.children ?? [])
+                    : [],
+              };
+            };
+
+            const section = renderSection(false);
+
+            return Buffer.byteLength(JSON.stringify(section)) >
+              WEB_FRAGMENT_MAX_BYTES
+              ? renderSection(true)
+              : section;
+          }),
+        },
+        children,
+      });
+    }
+
+    treeChildren.push(buildRootTodoAddControls(representation));
+    treeChildren.push(buildListAiCommandForm(representation, context));
+  }
 
   return {
     kind: 'ui',
     version: 1,
-    meta: representation.meta,
+    meta: { ...representation.meta, ...representation.data.listInvocation },
+    ...(representation.hasLiveStatus || representation.hasDirectAttachment
+      ? { refreshOnKey: todoAttachmentScopeRefreshKey }
+      : {}),
     widgetHelp: {
       title: 'Todo app',
       body: [

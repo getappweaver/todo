@@ -1,11 +1,6 @@
 import { z } from 'zod';
 
-export const TodoStatusSchema = z.enum([
-  'pending',
-  'in_progress',
-  'done',
-  'cancelled',
-]);
+export const TodoStatusSchema = z.enum(['pending', 'in_progress', 'done']);
 
 export type TodoStatus = z.infer<typeof TodoStatusSchema>;
 
@@ -25,12 +20,6 @@ export const TodoSchema = z.object({
 
 export type Todo = z.infer<typeof TodoSchema>;
 
-export type TodoWithWinStats = Todo & {
-  wins: number;
-  losses: number;
-  win_rate: number | null;
-};
-
 export const CreateTodoInputSchema = z.object({
   todo: z
     .string()
@@ -47,6 +36,9 @@ export const CreateTodoInputSchema = z.object({
     .array(z.string())
     .nullable()
     .describe('Optional tags e.g. ["work", "personal"]'),
+  status: TodoStatusSchema.optional().describe(
+    'Initial status. Defaults to pending when omitted.',
+  ),
 });
 
 export type CreateTodoInput = z.infer<typeof CreateTodoInputSchema>;

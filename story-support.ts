@@ -5,7 +5,7 @@ import type {
 
 import { renderListWeb } from './commands/list/renderers/web';
 import { createListRepresentation } from './commands/list/representation/builder';
-import type { Todo, TodoWithWinStats } from './types/todos';
+import type { Todo } from './types/todos';
 
 export type TodoStoryState = {
   chat: StoryChatState;
@@ -14,7 +14,7 @@ export type TodoStoryState = {
 
 export const emptyTodoItems = [] satisfies Todo[];
 
-type TodoStoryListItem = (Todo | TodoWithWinStats) & {
+type TodoStoryListItem = Todo & {
   isChampion?: boolean;
   isPriorityWinner?: boolean;
 };
@@ -50,15 +50,6 @@ export function buildTodoListStoryCommandOutput(params: {
         parentId = itemsById.get(parentId)?.parent_id ?? null;
       }
 
-      const stats =
-        'win_rate' in item
-          ? {
-              wins: item.wins,
-              losses: item.losses,
-              winRate: item.win_rate,
-            }
-          : { wins: 0, losses: 0, winRate: null };
-
       return {
         id: item.id,
         parentId: item.parent_id,
@@ -66,7 +57,6 @@ export function buildTodoListStoryCommandOutput(params: {
         status: item.status,
         description: item.description,
         depth,
-        ...stats,
         isChampion: item.isChampion === true,
         isPriorityWinner: item.isPriorityWinner === true,
       };

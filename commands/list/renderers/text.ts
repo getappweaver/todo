@@ -11,12 +11,7 @@ const STATUS_ICON: Record<string, string> = {
   pending: '[ ]',
   in_progress: '[~]',
   done: '[x]',
-  cancelled: '[-]',
 };
-
-function scoreText(item: ListItem): string {
-  return item.winRate === null ? ' (unscored)' : '';
-}
 
 export function formatListScopeTitleLine(params: { scope: ListScope }): string {
   const safeTitle =
@@ -39,7 +34,7 @@ export function formatListScopeHeader(params: {
 function renderFlatListLine(item: ListItem): string {
   const icon = (STATUS_ICON[item.status] ?? '[ ]').padEnd(4);
 
-  return `${C.bold}#${item.id}${C.reset} ${icon} ${item.text}${scoreText(item)}`;
+  return `${C.bold}#${item.id}${C.reset} ${icon} ${item.text}`;
 }
 
 function renderTree(
@@ -50,9 +45,7 @@ function renderTree(
     const prefix = '  '.repeat(item.depth + 1);
     const icon = STATUS_ICON[item.status] ?? '[ ]';
 
-    const out = [
-      `${prefix}- ${icon} ${item.text}${scoreText(item)} (id: ${item.id})`,
-    ];
+    const out = [`${prefix}- ${icon} ${item.text} (id: ${item.id})`];
 
     if (representation.data.showDescriptions && item.description?.trim()) {
       const descIndent = prefix + ' '.repeat('- '.length + icon.length + 1);

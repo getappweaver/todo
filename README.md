@@ -29,12 +29,16 @@ The inventory is not yet consumed by the landing generator.
 | `/todo ai <text>` | Ask AI to create or manage todos |
 | `/todo add <text>` | Add a top-level todo |
 | `/todo add <text> under <parent_id>` | Add a sub-todo under a parent |
+| `/todo add <text> --status <pending\|in_progress\|done>` | Add a todo with an initial status (default pending) |
 | `/todo list [pending\|done\|all]` | List todos as a tree (default: pending and in progress) |
 | `/todo list --flat` | Flat list of todos |
 | `/todo show <id>` | Show todo detail |
+| `/todo assignment <id>` | View or manage the Todo's session attachment |
 | `/todo done <id>` | Mark todo done (cascades to children) |
-| `/todo priority <id> <low\|medium\|high>` | Set priority |
-| `/todo update <id> <field> <value>` | Update a field (todo, status, priority, description) |
+| `/todo move <id> --up` or `--down` | Move one position among active siblings |
+| `/todo order --parent <id>` | Show the active child order and its revision |
+| `/todo order --parent <id> --revision <rev> --items <id> …` | Reorder the supplied active children (repeat `--items`) |
+| `/todo update <id> <field> <value>` | Update a field (todo, status, description) |
 | `/todo delete <id>` | Delete todo and all descendants |
 | `/todo accept <draft_id>` | Confirm a draft and execute it |
 | `/todo accept all` | Accept all pending drafts |
@@ -51,25 +55,120 @@ Create and update operations can be stored as **drafts** so you can review befor
 - Use `/todo accept <draft_id>` to apply the change, or `/todo decline <draft_id>` to discard.
 - For **create** drafts only, `/todo revise <draft_id> <corrections>` sends your corrections to the AI and replaces the draft with a revised one.
 
+## Session attachments
+
+Open a Todo's row menu and choose **Session attachment…**. Pick an AppWeaver
+session and confirm the preselected **Allow status updates** mode, or choose a
+different mode, then click **Attach to a session**. The same dialog lets you
+open the session, change the mode, or detach it; when the session is attached
+to more than one item, the dialog also lists those items with per-item mode
+and detach controls. The session picker shows up to
+100 recent sessions in the active workspace. For an older session, use
+`/todo assignment <id> --session <session_id> --mode <mode>`.
+
+Use **Assign a new session** to choose backend, model source, model, attachment
+mode, and initial prompt. Backend and model source are selects; the model is a
+text field with autocomplete suggestions from the selected source. **Create and
+start session** saves the attachment before the first prompt starts; your prompt
+is sent as the task under generated attachment instructions (Todo ID/title/
+description, mode rules, and a direction to use the todo skill). The selected
+backend, source, and model apply to that first prompt without changing the
+current chat's model selection. Use **Open session** to see the new session's
+conversation.
+
+A 🔗 beside a Todo title marks a direct attachment and opens the same dialog.
+Descendants in the attached subtree do not get their own icon.
+
+Each session can be attached to several Todos at once when their subtrees
+are disjoint (siblings qualify); the selected mode is saved per attachment.
+To attach another item to an already-attached session, open that item's
+dialog and pick the session. An attached Todo reserves its
+subtree; the app rejects conflicting attachments and moves. Marking an
+attached item **done** detaches only that item from its session. Agent review behavior is tracked in the
+[implementation plan](../../docs/SESSION_LINKED_DRAFTS_IMPLEMENTATION_PLAN.md).
+
 ## Status and list filters
 
 - **pending** — not started
 - **in_progress** — in progress
 - **done** — completed (and descendants when using `done`)
-- **cancelled**
 
 `/todo list` with no argument shows pending and in progress. Use `/todo list done` or `/todo list all` for other views.
 
-Large live web lists return up to 16 rows at a time via the
+Live web lists fetch up to 16 rows at a time via the
 [widget fragments API](../../docs/WEB_RENDERER.md#widget-fragment-transport).
-Use **Load more** for the next page and expand a todo to load its subtasks.
+Additional rows load automatically. Expand a Todo to load its subtasks;
+collapsed branches do not fetch, and failed loads offer **Retry**.
+Each web chat session remembers the list scope, expanded branches, dock scroll
+position where the current rows allow it, and any open Todo details. The list's
+**Focus** and **unfocus** controls navigate within that session's widget; the
+text commands still set the shared default focus for new views. Returning to a
+session or reloading reads current Todo data. If a saved scope was deleted, the
+widget shows the whole list with an explanation. Deleted details show a
+not-found message that can be dismissed.
 Status filters apply before paging; the text filter searches loaded rows.
 Move choices load when requested. Very large clipboard payloads are excluded
 from paged results: a row can still copy its own text, and the board-copy button
 is available when the full filtered board fits. The drag-to-prioritize view
 keeps the complete root order inline.
 
+In the regular tree, open a branch's row menu and choose **Pick a winner**.
+The branch opens in a bordered picker. Its header has one action on the left:
+**Keep** if the branch already has an active winner, or **Skip** if it doesn't.
+An active previous winner stays highlighted in the list and remains on the
+displayed trophy path while its branch awaits a re-pick. Other eligible
+subtasks have **Pick** actions. Choosing an action restores the normal branch
+in place and updates the trophy across the winner path. Opening the picker
+clears any local text search so the branch can be expanded; the server-side
+list filters still apply. The standalone
+priority flow remains available for views such as **Show only champions**.
+
+In the unfiltered tree, use a child's row menu to **Move up** or **Move down**
+among its active siblings. The active branch winner stays pinned first and can
+only be replaced through **Pick a winner**. For bulk ordering, use the revision
+from `/todo order --parent <id>` and omit the winner or include it first.
+
+### In-place updates
+
+In a list showing both **Pending** and **In Progress**, switching between them
+refreshes the item's status control, including on unattached Todos. For an
+attached subtree it also refreshes that control in connected tabs showing it.
+Add, rename, delete, move, and status changes affecting membership reload the
+affected branch or filtered results section in the regular list. Adding a
+subtask refreshes its destination branch when possible and falls back to the
+results section if the branch cannot refresh or the view needs to be rebuilt.
+Structural subtask changes also invalidate the affected parent tree item in
+connected widgets, so the first visible child adds an expand toggle and the
+last visible child's removal hides it. Draft approvals publish these updates
+after the database transaction commits.
+Adding a Todo completes without waiting for a chat duel prompt. In the web
+list, an eligible branch opens its in-place picker after the refreshed rows arrive.
+Completing a subtask updates the loaded rows in place. If the completed item
+was the branch winner and at least two eligible subtasks remain, the refreshed
+branch opens directly in the winner picker.
+Attach and detach refresh the open list's subscriptions.
+
+To verify, attach a Todo in tab A and then switch chats with the widget open.
+In tab B, set the same Todo or a descendant to **In Progress**. The matching
+status control should refresh in tab A. An unrelated Todo should stay unchanged
+in tab A, and detaching should stop cross-tab status updates for that subtree.
+
+## Browserless UI checks
+
+From the AppWeaver root, run this suite when changing Todo list actions,
+winner selection, or fragment refresh behavior:
+
+```sh
+DEBUG=0 bun test plugins/todo/commands/list/web-fragments.test.ts
+```
+
+The suite uses an in-memory Todo database, executes the commands attached to
+rendered WebNodes, reads and validates server fragments, and checks the client
+reconciler's row identity. Browser checks still cover DOM visibility, focus,
+and loading flicker.
+
 ## Plugin data
 
 - **Database:** Plugin uses its own SQLite DB (e.g. `src/plugins/todo/db.sqlite`).
 - **Tables:** Todos and todo drafts are stored in that DB; they are separate from any core-bot todo state.
+- **Legacy comparisons:** `todo_comparisons` and `todo_comparison_skips` are retained without a data migration. The app no longer uses them to rank items or pick winners.

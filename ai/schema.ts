@@ -18,7 +18,7 @@ export const TodoListCallSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      'Omit for active todos (pending + in_progress; excludes done and cancelled), same as `!todo list` with no filter. If set, include only rows whose status is in this array - combine any statuses (e.g. ["in_progress"] only, or all four for everything).',
+      'Omit for active todos (pending + in_progress; excludes done). If set, include only rows whose status is in this array - combine any statuses (e.g. ["in_progress"] only, or all three for everything).',
     ),
   desc: z
     .boolean()

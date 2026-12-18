@@ -5,7 +5,7 @@ export const duelDefinition = (
   alias: string,
 ): SubcommandDefinition => ({
   name: 'pick',
-  summary: 'Pick a branch winner or run a comparison.',
+  summary: 'Pick a branch winner in the web UI.',
   aliases: [],
   arguments: [
     {
@@ -20,17 +20,6 @@ export const duelDefinition = (
       variadic: true,
     },
   ],
-  options: [
-    {
-      name: 'reset',
-      summary: 'Reset comparisons before starting.',
-      flag: '--reset',
-      kind: 'boolean',
-    },
-  ],
-  examples: [
-    `${prefix}${alias} pick`,
-    `${prefix}${alias} pick 12`,
-    `${prefix}${alias} pick --reset`,
-  ],
+  options: [],
+  examples: [`${prefix}${alias} pick`, `${prefix}${alias} pick 12`],
 });

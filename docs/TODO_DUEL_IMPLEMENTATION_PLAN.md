@@ -3,6 +3,43 @@
 Core integration: [Web renderer](../../../docs/WEB_RENDERER.md) and
 [plugin system](../../../docs/PLUGIN_SYSTEM.md).
 
+## Live tree branch picker
+
+- [x] Load Todo list continuations and expanded branches automatically, with a retry on failure. Targeted lint and web type checking passed.
+- [x] Generate row-level **Pick a winner** controls on the server only when requested. Switch the same branch back to its regular reader after Pick, Skip, or Cancel. An in-memory check verified schema-valid multi-page responses, matching row keys, picking from a later page, and rereading the regular branch after the write.
+- [ ] Verify in an authenticated browser: open a collapsed branch via the row menu, pick across a long branch, cancel, and confirm unrelated rows and expansion state stay intact.
+- [x] Route successful eligible subtask adds to the branch picker after the refreshed rows arrive. In-memory fragment reads verified the add action targets the refreshed branch variant with the new candidate.
+- [ ] Verify the automatic picker after successfully adding a subtask to an eligible branch, including adding as a sibling and adding while text search is active.
+- [x] Preserve the previous active winner in the inline picker. An in-memory check verified the highlight and **Keep** action, confirmed **Skip** preserves the winner without adding comparisons, and confirmed another candidate can still replace it.
+- [ ] Verify in the browser that adding a child highlights the previous active winner, that **Keep** preserves it, and that **Skip** is offered only when there is no active winner.
+- [x] Add a border around the picker and place the single **Keep** or **Skip** action to the left of its heading. Targeted lint and in-memory fragment verification passed for both winner states.
+- [x] Preserve mounted keyed fragments across reader-handle changes and reuse the tree-item body when leaving text-filter mode. Targeted lint and web type checking passed.
+- [ ] Verify that an already expanded branch stays mounted across **Add child**, picker entry, and picker exit, including when a containing results refresh gives the branch a new fragment handle.
+- [x] Keep loaded rows visible during **Done** and request the picker variant directly when completing the winner leaves at least two eligible candidates. Targeted lint, web type checking, and in-memory fragment checks for both Done paths passed.
+- [ ] Verify in an authenticated browser that ordinary **Done** removes only the filtered-out row and that completing the winner swaps to the picker without a loading flash.
+- [x] Add a [browserless UI regression suite](../README.md#browserless-ui-checks) for add, delete, Done, winners, and fragment reconciliation.
+- [x] Verify that a fresh nested winner path highlights each champion and renders the trophy only on the winning leaf.
+- [x] Keep active incumbents on the displayed winner path while their branch awaits a re-pick. A synthetic regression reproduced the missing highlight, and a read-only replay of the affected data verified the trophy and highlights after the fix.
+- [x] Refresh the containing results after an inline pick so the ancestor trophy moves to the winning leaf. The browserless regression now passes and checks that the existing rows retain their identities.
+- [ ] Verify in the browser that the picker closes after the results arrive and the nested winner path updates in place.
+
+## #516: Retire chat-based dueling
+
+- [x] Remove the post-add duel prompt and the interactive A/B command loop. An in-memory check verified that web and Nostr adds complete without prompting when siblings exist and that the web winner picker still saves the selected winner.
+- [ ] Verify in the browser that adding a child with siblings completes before any winner selection, on both attached and unattached branches, and that the next composer message goes to chat.
+
+## #518: Manual child priority and score retirement
+
+- [x] Add relative moves and revision-checked child ordering. Preserve the active winner's display pin independently of manual order.
+- [x] Remove comparison scoring, obsolete pairwise actions, and score labels (including the Todo tool output reported in #517). Leave legacy comparison tables dormant.
+- [x] Keep existing champion hashes compatible: they already describe active candidates and their winner paths without scores. Manual reorder revisions are tracked separately.
+- [x] Verify in memory that a reorder persists, rejects a stale revision and winner displacement, and leaves the confirmed champion and legacy comparison data intact. Verify that the CLI output from #517 omits the score suffix.
+- [ ] Verify child row-menu moves in an authenticated browser after reload, including a paged branch and a branch with a pinned winner.
+
+## Historical design (superseded)
+
+The sections below document the retired chat-based duel design. They are not current implementation instructions.
+
 ## Overview
 
 Replace the `high/medium/low` priority field with a **pairwise comparison graph**.

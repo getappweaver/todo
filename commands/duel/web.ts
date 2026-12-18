@@ -3,6 +3,10 @@ import type { Database } from 'bun:sqlite';
 import { debug } from '@src/logger';
 import type { WebAction, WebNode, WebNodeRoot } from '@src/web/ui-schema';
 
+import {
+  getTodoAttachment,
+  isTodoInAttachedSubtree,
+} from '../../db/attachments';
 import { getTodo } from '../../db/todos';
 import type { Todo } from '../../types/todos';
 
@@ -23,12 +27,10 @@ import {
   getRankedSiblings,
   getStaleChampionCandidate,
   keepChampion,
-  recordComparisonWithPrecedence,
+  preservePreviousChampion,
   resetChampionScope,
   setChampion,
-  skipComparison,
   skipChampionScope,
-  wouldContradict,
 } from './db';
 import type { ChampionScope, RankedTodo } from './representation';
 
@@ -210,13 +212,16 @@ function renderList(props: {
   const listArguments = props.rootId === null ? {} : { rootId: props.rootId };
   const listOptions = props.prioritize ? { prioritize: true } : {};
 
-  const result = handleListCommand({
-    prefix: '/',
-    alias: props.commandAlias,
-    db: props.db,
-    arguments: listArguments,
-    options: listOptions,
-  });
+  const readList = () =>
+    handleListCommand({
+      prefix: '/',
+      alias: props.commandAlias,
+      db: props.db,
+      arguments: listArguments,
+      options: listOptions,
+    });
+
+  const result = readList();
 
   if (result.type === 'error') {
     return renderMessage({
@@ -227,25 +232,42 @@ function renderList(props: {
     });
   }
 
-  return renderListWeb(
+  const represent = (snapshot: typeof result) =>
     createListRepresentation({
       command: props.commandAlias,
       subcommand: 'list',
-      scope: result.scope,
-      view: result.view,
-      showDescriptions: result.showDescriptions,
+      scope: snapshot.scope,
+      view: snapshot.view,
+      showDescriptions: snapshot.showDescriptions,
       listInvocation: {
         arguments: listArguments,
         options: listOptions,
       },
-      priorityPrompt: result.type === 'empty' ? null : result.priorityPrompt,
-      prioritizing: result.type === 'empty' ? false : result.prioritizing,
-      orderRevision: result.type === 'empty' ? '' : result.orderRevision,
-      activeRootIds: result.type === 'empty' ? [] : result.activeRootIds,
-      items: result.type === 'empty' ? [] : result.items,
-    }),
-    { prefix: '/' },
-  );
+      priorityPrompt:
+        snapshot.type === 'empty' ? null : snapshot.priorityPrompt,
+      prioritizing: snapshot.type === 'empty' ? false : snapshot.prioritizing,
+      orderRevision: snapshot.type === 'empty' ? '' : snapshot.orderRevision,
+      activeRootIds: snapshot.type === 'empty' ? [] : snapshot.activeRootIds,
+      items: snapshot.type === 'empty' ? [] : snapshot.items,
+    });
+
+  return renderListWeb(represent(result), {
+    prefix: '/',
+    allowFragments: true,
+    readList: () => {
+      const snapshot = readList();
+
+      if (snapshot.type === 'error') {
+        throw new Error(snapshot.message);
+      }
+
+      return represent(snapshot);
+    },
+    readChampionScope: (id) => getChampionScope(props.db, id),
+    hasDirectAttachment: (id) => getTodoAttachment(props.db, id) !== null,
+    readStatus: (id) => getTodo(props.db, id)?.status ?? null,
+    hasLiveStatus: (id) => isTodoInAttachedSubtree(props.db, id),
+  });
 }
 
 function scopeTitle(db: Database, parentId: number | null): string {
@@ -598,8 +620,17 @@ function renderChampionScope(
 
 export function handleDuelWebAction(
   props: HandleDuelWebActionProps,
-): WebNodeRoot {
+): WebNodeRoot | string {
   const action = props.actionArgs[0] ?? 'prioritize';
+
+  if (
+    action === 'branchPick' ||
+    action === 'branchKeep' ||
+    action === 'branchSkip'
+  ) {
+    return updateBranchChampion(props);
+  }
+
   const returnRootId = parseReturnRootId(props.actionArgs);
   const prioritizeRootId = parsePrioritizeRootId(props.actionArgs);
   const reorderMode = parseReorderMode(props.actionArgs);
@@ -826,7 +857,6 @@ export function handleDuelWebAction(
       parentId: stale.scope.parentId,
       oldScopeHash: stale.stored.scopeHash,
       newScopeHash: stale.scope.scopeHash,
-      preservedParentComparisons: true,
       nextScope: describeScope(findNextChampionScope(props.db, flowRootId)),
     });
 
@@ -893,7 +923,7 @@ export function handleDuelWebAction(
 
     resetChampionScope(props.db, props.parentId);
 
-    debugPrioritize('pick-new:reset-for-tournament', {
+    debugPrioritize('pick-new:reset', {
       parentId: props.parentId,
       flowRootId,
       scopeHash,
@@ -906,169 +936,6 @@ export function handleDuelWebAction(
       returnRootId,
       reorderMode,
       notice: null,
-    });
-  }
-
-  if (action === 'prioritizeAnswer') {
-    const winnerId = parsePositiveInteger(props.actionArgs[1]);
-    const loserId = parsePositiveInteger(props.actionArgs[2]);
-    const scopeHash = props.actionArgs[3];
-
-    const flowRootId =
-      prioritizeRootId === undefined ? props.parentId : prioritizeRootId;
-
-    const scope = findNextChampionScope(props.db, flowRootId);
-
-    debugPrioritize('answer:before-validation', {
-      winnerId,
-      loserId,
-      scopeHash,
-      flowRootId,
-      scope: describeScope(scope),
-    });
-
-    if (
-      winnerId === null ||
-      loserId === null ||
-      !scope ||
-      scope.parentId !== flowRootId ||
-      scope.scopeHash !== scopeHash ||
-      !scope.children.some((child) => child.id === winnerId) ||
-      !scope.children.some((child) => child.id === loserId)
-    ) {
-      debugPrioritize('answer:invalid', {
-        winnerId,
-        loserId,
-        scopeHash,
-        flowRootId,
-        scope: describeScope(scope),
-      });
-
-      return renderPrioritizeScope({
-        db: props.db,
-        commandAlias: props.commandAlias,
-        parentId: flowRootId,
-        returnRootId,
-        reorderMode,
-        notice:
-          'This priority duel changed. Recalculated the next needed choice.',
-      });
-    }
-
-    if (wouldContradict(props.db, loserId, winnerId)) {
-      debugPrioritize('answer:contradiction', {
-        winnerId,
-        loserId,
-        flowRootId,
-      });
-
-      recordComparisonWithPrecedence({
-        db: props.db,
-        winnerId,
-        loserId,
-      });
-
-      return renderPrioritizeScope({
-        db: props.db,
-        commandAlias: props.commandAlias,
-        parentId: flowRootId,
-        returnRootId,
-        reorderMode,
-        notice: 'Updated earlier priority results to keep that choice.',
-      });
-    }
-
-    recordComparisonWithPrecedence({
-      db: props.db,
-      winnerId,
-      loserId,
-    });
-
-    debugPrioritize('answer:recorded', {
-      winnerId,
-      loserId,
-      flowRootId,
-      nextScope: describeScope(findNextChampionScope(props.db, flowRootId)),
-    });
-
-    return renderPrioritizeScope({
-      db: props.db,
-      commandAlias: props.commandAlias,
-      parentId: flowRootId,
-      returnRootId,
-      reorderMode,
-      notice: null,
-    });
-  }
-
-  if (action === 'prioritizeDuelSkip') {
-    const aId = parsePositiveInteger(props.actionArgs[1]);
-    const bId = parsePositiveInteger(props.actionArgs[2]);
-    const scopeHash = props.actionArgs[3];
-
-    const flowRootId =
-      prioritizeRootId === undefined ? props.parentId : prioritizeRootId;
-
-    const scope = findNextChampionScope(props.db, flowRootId);
-
-    debugPrioritize('duel-skip:before-validation', {
-      aId,
-      bId,
-      scopeHash,
-      flowRootId,
-      scope: describeScope(scope),
-    });
-
-    if (
-      aId === null ||
-      bId === null ||
-      !scope ||
-      scope.parentId !== flowRootId ||
-      scope.scopeHash !== scopeHash ||
-      !scope.children.some((child) => child.id === aId) ||
-      !scope.children.some((child) => child.id === bId)
-    ) {
-      debugPrioritize('duel-skip:invalid', {
-        aId,
-        bId,
-        scopeHash,
-        flowRootId,
-        scope: describeScope(scope),
-      });
-
-      return renderPrioritizeScope({
-        db: props.db,
-        commandAlias: props.commandAlias,
-        parentId: flowRootId,
-        returnRootId,
-        reorderMode,
-        notice:
-          'This priority duel changed. Recalculated the next needed choice.',
-      });
-    }
-
-    skipComparison({
-      db: props.db,
-      scopeHash: scope.scopeHash,
-      aId,
-      bId,
-    });
-
-    debugPrioritize('duel-skip:recorded', {
-      aId,
-      bId,
-      flowRootId,
-      scopeHash: scope.scopeHash,
-      nextScope: describeScope(findNextChampionScope(props.db, flowRootId)),
-    });
-
-    return renderPrioritizeScope({
-      db: props.db,
-      commandAlias: props.commandAlias,
-      parentId: flowRootId,
-      returnRootId,
-      reorderMode,
-      notice: 'Skipped this duel for now.',
     });
   }
 
@@ -1180,4 +1047,67 @@ export function handleDuelWebAction(
     reorderMode,
     notice: null,
   });
+}
+
+function updateBranchChampion({
+  db,
+  parentId,
+  actionArgs,
+}: HandleDuelWebActionProps): string {
+  const [action, scopeHash, rawChampionId] = actionArgs;
+  const championId = parsePositiveInteger(rawChampionId);
+
+  return db.transaction(() => {
+    if (parentId === null || !getTodo(db, parentId)) {
+      return 'This Todo branch no longer exists.';
+    }
+
+    const scope = getChampionScope(db, parentId);
+
+    if (
+      scope.scopeHash !== scopeHash ||
+      (action !== 'branchKeep' && scope.children.length < 2)
+    ) {
+      return 'This Todo branch changed. Open Pick a winner again.';
+    }
+
+    if (action === 'branchSkip') {
+      preservePreviousChampion(db, scope);
+      skipChampionScope({ db, parentId, scopeHash });
+
+      return 'Skipped this branch for now.';
+    }
+
+    if (
+      championId === null ||
+      !scope.children.some((child) => child.id === championId)
+    ) {
+      return 'This Todo is no longer a candidate.';
+    }
+
+    if (action === 'branchKeep') {
+      if (
+        championId !== (scope.currentChampionId ?? scope.previousChampionId)
+      ) {
+        return 'The previous winner changed. Open Pick a winner again.';
+      }
+
+      if (scope.previousChampionId === championId) {
+        keepChampion({
+          db,
+          parentId,
+          scopeHash,
+          championId,
+          source: 'prioritize',
+        });
+      }
+
+      return `Kept #${championId} as the branch winner.`;
+    }
+
+    resetChampionScope(db, parentId);
+    setChampion({ db, parentId, scopeHash, championId, source: 'prioritize' });
+
+    return `Picked #${championId} as the branch winner.`;
+  })();
 }

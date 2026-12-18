@@ -10,23 +10,30 @@ export const orderDefinition = (
   alias: string,
 ): SubcommandDefinition => ({
   name: 'order',
-  summary: 'Reorder active root todos.',
+  summary:
+    'Reorder active root todos, or active children of a parent with --parent.',
   aliases: [],
   arguments: [],
   options: [
     {
+      name: 'parent',
+      summary:
+        'Parent todo ID whose active children to reorder. Omit for root todos.',
+      flag: '--parent',
+      kind: 'integer',
+    },
+    {
       name: 'revision',
-      summary: 'Reviewed root-order revision.',
+      summary: 'Reviewed order revision (root order or child order snapshot).',
       flag: '--revision',
       kind: 'string',
-      required: true,
     },
     {
       name: 'items',
-      summary: 'Active root todo IDs in desired order (repeat).',
+      summary:
+        'Active todo IDs in desired order (repeat). For children, the branch winner stays first.',
       flag: '--items',
       kind: 'string',
-      required: true,
       multiple: true,
     },
     {
@@ -57,6 +64,8 @@ export const orderDefinition = (
     },
   ],
   examples: [
+    `${prefix}${alias} order --parent 44`,
     `${prefix}${alias} order --revision <rev> --items 3 --items 1 --items 2`,
+    `${prefix}${alias} order --parent 44 --revision <rev> --items 9 --items 7 --items 8`,
   ],
 });

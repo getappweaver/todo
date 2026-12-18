@@ -19,6 +19,8 @@ function migrateTodoSchema(db: Database): void {
     ON CONFLICT(key) DO UPDATE SET value = 'core' WHERE value IS NULL OR trim(value) = ''
   `);
 
+  // Retain legacy comparison tables and their data for existing databases.
+  // Ordering and winner selection no longer read or write these tables.
   db.run(`
     CREATE TABLE IF NOT EXISTS todo_comparisons (
       winner_id   INTEGER NOT NULL REFERENCES todos(id) ON DELETE CASCADE,

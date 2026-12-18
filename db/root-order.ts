@@ -29,7 +29,7 @@ function fingerprint(value: unknown): string {
 }
 
 function isActiveStatus(status: string): boolean {
-  return status !== 'done' && status !== 'cancelled';
+  return status !== 'done';
 }
 
 export function readRootOrderState(db: Database): RootOrderState {
