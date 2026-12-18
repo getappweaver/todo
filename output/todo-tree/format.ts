@@ -39,13 +39,20 @@ function buildChildMap(todos: Todo[]): Map<number | null, Todo[]> {
   return map;
 }
 
-export function formatTodoSubtreeListHeader(
-  rootId: number,
-  rootTitle: string,
-): string {
+type FormatTodoSubtreeListHeaderProps = {
+  cmd: string;
+  rootId: number;
+  rootTitle: string;
+};
+
+export function formatTodoSubtreeListHeader({
+  cmd,
+  rootId,
+  rootTitle,
+}: FormatTodoSubtreeListHeaderProps): string {
   const safe = rootTitle.replace(/\s+/g, ' ').trim() || '(unknown)';
 
-  return `Focus to: #${rootId} "${safe}"\ntype "!todo unfocus" to return to top-level\n\n`;
+  return `Focus to: #${rootId} "${safe}"\ntype "${cmd} unfocus" to return to top-level\n\n`;
 }
 
 type FormatTodoContextProps = {
@@ -115,21 +122,32 @@ export function formatTodoContext({
   return lines.join('\n');
 }
 
-export function formatTodoTree(
-  todos: Todo[],
-  showDescriptions: boolean,
-  subtreeRootId?: number | null,
-): string {
+type FormatTodoTreeProps = {
+  todos: Todo[];
+  showDescriptions: boolean;
+  subtreeRootId: number | null;
+  cmd: string;
+};
+
+export function formatTodoTree({
+  todos,
+  showDescriptions,
+  subtreeRootId,
+  cmd,
+}: FormatTodoTreeProps): string {
   if (todos.length === 0) {
     return 'No todos.';
   }
 
   const subtreeHeader =
     subtreeRootId != null
-      ? formatTodoSubtreeListHeader(
-          subtreeRootId,
-          todos.find((todo) => todo.id === subtreeRootId)?.todo ?? '(unknown)',
-        )
+      ? formatTodoSubtreeListHeader({
+          cmd,
+          rootId: subtreeRootId,
+          rootTitle:
+            todos.find((todo) => todo.id === subtreeRootId)?.todo ??
+            '(unknown)',
+        })
       : '';
 
   const toRender =

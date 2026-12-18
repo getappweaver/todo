@@ -25,21 +25,27 @@ function isSessionOpenForTodo(
   return attachment !== null && attachment.sessionId === params.sessionId;
 }
 
+type ListRepresentationInvocation = {
+  alias: string;
+  arguments: Record<string, unknown>;
+  options: Record<string, unknown>;
+};
+
 function listRepresentation(
-  params: TodoCommandAdapterParams,
+  invocation: ListRepresentationInvocation,
   result: Exclude<ListCommandResult, { type: 'error' }>,
 ) {
   const data = result.type === 'success' ? result : null;
 
   return createListRepresentation({
-    command: params.alias,
+    command: invocation.alias,
     subcommand: 'list',
     scope: result.scope,
     view: result.view,
     showDescriptions: result.showDescriptions,
     listInvocation: {
-      arguments: { ...params.parsed.arguments },
-      options: { ...params.parsed.options },
+      arguments: { ...invocation.arguments },
+      options: { ...invocation.options },
     },
     priorityPrompt: data?.priorityPrompt ?? null,
     prioritizing: data?.prioritizing ?? false,
@@ -62,7 +68,7 @@ export function adaptListCommand(
   // The CLI token bridge omits null. In a web invocation, an explicit null
   // means the entire list, independent of the shared CLI focus.
   const web = params.source === 'web';
-  let listArguments =
+  let listArguments: Record<string, unknown> =
     web && payload?.arguments?.rootId === null
       ? { ...params.parsed.arguments, rootId: null }
       : params.parsed.arguments;
@@ -99,7 +105,11 @@ export function adaptListCommand(
 
   const represent = (data: Exclude<ListCommandResult, { type: 'error' }>) =>
     listRepresentation(
-      { ...params, parsed: { ...params.parsed, arguments: listArguments } },
+      {
+        alias: params.alias,
+        arguments: listArguments,
+        options: params.parsed.options,
+      },
       data,
     );
 

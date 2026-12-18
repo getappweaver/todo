@@ -88,7 +88,12 @@ export async function handleAiCommand(params: {
 
   const activeTree =
     activeTodos.length > 0
-      ? formatTodoTree(activeTodos, false)
+      ? formatTodoTree({
+          todos: activeTodos,
+          showDescriptions: false,
+          subtreeRootId: null,
+          cmd: `${params.prefix}${params.alias}`,
+        })
       : '(no active todos yet)';
 
   const currentSettings = getTodoAiSettings(params.db);
@@ -154,7 +159,12 @@ export async function handleAiCommand(params: {
       text:
         filtered.length === 0
           ? emptyTodoListMessage(statusFilter)
-          : formatTodoTree(filtered, desc),
+          : formatTodoTree({
+              todos: filtered,
+              showDescriptions: desc,
+              subtreeRootId: null,
+              cmd: `${params.prefix}${params.alias}`,
+            }),
     };
   }
 

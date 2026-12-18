@@ -186,6 +186,7 @@ export function renderDraftSessionReview(params: {
 }
 
 async function reviseCreateDraft(params: {
+  cmd: string;
   db: Database;
   draft: TodoDraftRow;
   corrections: string;
@@ -199,7 +200,12 @@ async function reviseCreateDraft(params: {
 
   const activeTree =
     activeTodos.length > 0
-      ? formatTodoTree(activeTodos, false)
+      ? formatTodoTree({
+          todos: activeTodos,
+          showDescriptions: false,
+          subtreeRootId: null,
+          cmd: params.cmd,
+        })
       : '(no active todos)';
 
   const revisedPrompt = `Revise the following todo: "${params.draft.input.todo}". Correction: "${params.corrections}".`;
@@ -282,6 +288,7 @@ export async function applyDraftSessionAction(params: {
     }
 
     const error = await reviseCreateDraft({
+      cmd: `${params.prefix}${params.alias}`,
       db: params.db,
       draft,
       corrections,

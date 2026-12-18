@@ -401,7 +401,12 @@ export async function executeTool(params: ExecuteToolProps): Promise<string> {
       }
 
       return rootId === undefined
-        ? formatTodoTree(filtered, desc)
+        ? formatTodoTree({
+            todos: filtered,
+            showDescriptions: desc,
+            subtreeRootId: null,
+            cmd,
+          })
         : formatTodoContext({
             allTodos,
             subtreeTodos: filtered,

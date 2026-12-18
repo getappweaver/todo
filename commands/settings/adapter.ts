@@ -1,4 +1,3 @@
-import type { AgentBackendName } from '@src/db';
 import type { WebNode, WebNodeRoot } from '@src/web/ui-schema';
 
 import {
@@ -29,7 +28,7 @@ function optionalString(value: unknown): string | null | undefined {
   return typeof value === 'string' ? value.trim() || null : undefined;
 }
 
-function parseBackend(value: unknown): AgentBackendName | null | undefined {
+function parseBackend(value: unknown): 'opencode' | null | undefined {
   if (value === undefined || value === null) {
     return undefined;
   }

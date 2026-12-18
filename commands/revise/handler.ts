@@ -74,7 +74,7 @@ export async function handleReviseCommand(params: {
   if (draft.kind !== 'create') {
     return {
       type: 'error',
-      message: `Draft #${draftId} is a ${draft.kind} draft. Use !${params.alias} decline ${draftId} and create a new one with the correction applied.`,
+      message: `Draft #${draftId} is a ${draft.kind} draft. Use ${params.prefix}${params.alias} decline ${draftId} and create a new one with the correction applied.`,
     };
   }
 
@@ -82,7 +82,12 @@ export async function handleReviseCommand(params: {
 
   const activeTree =
     activeTodos.length > 0
-      ? formatTodoTree(activeTodos, false)
+      ? formatTodoTree({
+          todos: activeTodos,
+          showDescriptions: false,
+          subtreeRootId: null,
+          cmd: `${params.prefix}${params.alias}`,
+        })
       : '(no active todos)';
 
   const revisedPrompt = `Revise the following todo: "${draft.input.todo}". Correction: "${corrections}".`;
@@ -98,8 +103,7 @@ export async function handleReviseCommand(params: {
   if (!raw || raw === '(no output)') {
     return {
       type: 'error',
-      message:
-        'AI returned no output. Try running: !todo-ai <revised description>',
+      message: `AI returned no output. Try running: ${params.prefix}${params.alias} ai <revised description>`,
     };
   }
 
@@ -118,7 +122,7 @@ export async function handleReviseCommand(params: {
 
     return {
       type: 'error',
-      message: `Failed to parse AI response: ${msg}. Try running: !todo-ai <revised description>`,
+      message: `Failed to parse AI response: ${msg}. Try running: ${params.prefix}${params.alias} ai <revised description>`,
     };
   }
 
@@ -127,8 +131,7 @@ export async function handleReviseCommand(params: {
   if (call.type !== 'create') {
     return {
       type: 'error',
-      message:
-        'AI did not return a create command. Try running: !todo-ai <revised description>',
+      message: `AI did not return a create command. Try running: ${params.prefix}${params.alias} ai <revised description>`,
     };
   }
 
@@ -158,7 +161,7 @@ export async function handleReviseCommand(params: {
     };
   }
 
-  const cmd = `!${params.alias}`;
+  const cmd = `${params.prefix}${params.alias}`;
 
   return {
     type: 'success',
