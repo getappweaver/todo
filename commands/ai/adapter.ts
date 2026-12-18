@@ -13,13 +13,14 @@ export async function adaptAiCommand(
     arguments: params.parsed.arguments,
     options: params.parsed.options,
     agent: params.agent,
+    sessionId: params.sessionId,
   });
 
   if (result.type === 'error') {
     return result.message;
   }
 
-  if (result.type === 'list') {
+  if (result.type === 'list' || result.type === 'applied') {
     return result.text;
   }
 

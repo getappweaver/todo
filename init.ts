@@ -62,7 +62,11 @@ export const TodoPlugin: BotPlugin = {
       alias,
       db: TodoPluginDb,
       identity: TodoPlugin.identity,
+      sessionId: context.sessionId ?? null,
       agent: context.agent,
+      sessions: TodoPluginContext.sessions,
+      sessionLauncher: context.sessionLauncher,
+      jsonPayload: context.jsonPayload,
       helpText: TodoPlugin.helpText,
       promptFn:
         context.promptFn ??

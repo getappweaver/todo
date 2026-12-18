@@ -3,6 +3,8 @@ import type { Database } from 'bun:sqlite';
 import type {
   PluginIdentity,
   PluginAgentService,
+  PluginSessionDirectory,
+  PluginSessionLauncher,
   PromptFn,
   SendReplyFn,
 } from '@src/core/plugin';
@@ -13,6 +15,7 @@ import type { WebNodeRoot } from '@src/web/ui-schema';
 import { adaptAcceptCommand } from './commands/accept/adapter';
 import { adaptAddCommand } from './commands/add/adapter';
 import { adaptAiCommand } from './commands/ai/adapter';
+import { adaptAssignmentCommand } from './commands/assignment';
 import { adaptCurrentCommand } from './commands/current/adapter';
 import { adaptDeclineCommand } from './commands/decline/adapter';
 import { adaptDeleteCommand } from './commands/delete/adapter';
@@ -39,6 +42,7 @@ type TodoSubcommand =
   | 'ai'
   | 'settings'
   | 'add'
+  | 'assignment'
   | 'drafts'
   | 'accept'
   | 'revise'
@@ -73,6 +77,7 @@ const subcommandAdapters: Record<TodoSubcommand, TodoCommandAdapter> = {
   ai: adaptAiCommand,
   settings: adaptSettingsCommand,
   add: adaptAddCommand,
+  assignment: adaptAssignmentCommand,
   drafts: adaptDraftsCommand,
   accept: adaptAcceptCommand,
   revise: adaptReviseCommand,
@@ -117,6 +122,7 @@ function isTodoSubcommand(value: string): value is TodoSubcommand {
     value === 'ai' ||
     value === 'settings' ||
     value === 'add' ||
+    value === 'assignment' ||
     value === 'drafts' ||
     value === 'accept' ||
     value === 'revise' ||
@@ -152,7 +158,11 @@ export async function handleTodo(params: {
   alias: string;
   db: Database;
   identity: PluginIdentity;
+  sessionId: string | null;
   agent: PluginAgentService;
+  sessions?: PluginSessionDirectory | undefined;
+  sessionLauncher?: PluginSessionLauncher | undefined;
+  jsonPayload?: unknown;
   helpText: (alias: string, prefix: string) => string[];
   promptFn: PromptFn;
   sendReply: SendReplyFn;
@@ -195,7 +205,11 @@ export async function handleTodo(params: {
       source: params.source,
       parsed,
       command,
+      sessionId: params.sessionId,
       agent: params.agent,
+      sessions: params.sessions,
+      sessionLauncher: params.sessionLauncher,
+      jsonPayload: params.jsonPayload,
       sendReply: params.sendReply,
       promptFn: params.promptFn,
     });

@@ -2,6 +2,8 @@ import type { Database } from 'bun:sqlite';
 
 import type {
   PluginAgentService,
+  PluginSessionDirectory,
+  PluginSessionLauncher,
   PromptFn,
   SendReplyFn,
 } from '@src/core/plugin';
@@ -16,7 +18,11 @@ export type TodoCommandAdapterParams = {
   source: MessageSource;
   parsed: ParsedCliInvocation;
   command: CommandDefinition;
+  sessionId: string | null;
   agent: PluginAgentService;
+  sessions?: PluginSessionDirectory | undefined;
+  sessionLauncher?: PluginSessionLauncher | undefined;
+  jsonPayload?: unknown;
   sendReply: SendReplyFn;
   promptFn: PromptFn;
 };

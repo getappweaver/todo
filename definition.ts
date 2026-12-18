@@ -4,6 +4,7 @@ import type { CommandDefinition } from '@src/system/command-definition';
 import { acceptDefinition } from './commands/accept/definition';
 import { addDefinition } from './commands/add/definition';
 import { aiDefinition } from './commands/ai/definition';
+import { assignmentDefinition } from './commands/assignment';
 import { currentDefinition } from './commands/current/definition';
 import { declineDefinition } from './commands/decline/definition';
 import { deleteDefinition } from './commands/delete/definition';
@@ -34,6 +35,7 @@ export const commandDefinition = (
     aiDefinition(prefix, alias),
     settingsDefinition(prefix, alias),
     addDefinition(prefix, alias),
+    assignmentDefinition,
     draftsDefinition(prefix, alias),
     acceptDefinition(prefix, alias),
     reviseDefinition(prefix, alias),

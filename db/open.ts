@@ -2,6 +2,8 @@ import { join } from 'path';
 
 import { Database } from 'bun:sqlite';
 
+
+import { createTodoAttachmentsTable } from './attachments';
 import { createTodoDraftsTable } from './drafts';
 
 function migrateTodoSchema(db: Database): void {
@@ -127,6 +129,7 @@ export function openDb(): Database {
   db.run('PRAGMA foreign_keys = ON');
   db.run('PRAGMA journal_mode=WAL');
   createTodoTable(db);
+  createTodoAttachmentsTable(db);
   createTodoDraftsTable(db);
 
   return db;

@@ -1,9 +1,22 @@
 import type { Database } from 'bun:sqlite';
 import type { z } from 'zod';
 
+
+import {
+  getTodoAttachmentsBySession,
+  isTodoInAttachmentSubtree,
+  type TodoAttachment,
+} from '../db/attachments';
 import { createDraftSessionId, storeDraft } from '../db/drafts';
 import { openDb } from '../db/open';
-import { getTodo, listTodos, listTodosInSubtree } from '../db/todos';
+import {
+  createTodosFromDraftTree,
+  deleteTodo,
+  getTodo,
+  listTodos,
+  listTodosInSubtree,
+  updateTodo,
+} from '../db/todos';
 import { formatDraftReply, hasDraftChildren } from '../output/draft/format';
 import {
   formatTodoContext,
@@ -153,7 +166,145 @@ function formatDeletePreview(
   ].join('\n');
 }
 
-export function agentInstructions(alias: string): string {
+type ResolveDirectApplyProps = {
+  db: Database;
+  sessionId: string | null;
+  call: TodoToolCall;
+};
+
+function isStatusOnlyUpdate(input: Record<string, unknown>): boolean {
+  const keys = Object.keys(input);
+
+  return (
+    keys.includes('status') &&
+    keys.every((key) => key === 'id' || key === 'status')
+  );
+}
+
+/**
+ * Returns the session attachment whose subtree contains the call target when
+ * this call may be applied directly under that attachment's mode. Attached
+ * subtrees are disjoint, so at most one attachment can match. Otherwise
+ * null (draft).
+ *
+ * - allow_status_updates: status-only updates inside the subtree.
+ * - keep_working: create (under a subtree parent), update, and delete
+ *   inside the subtree.
+ */
+export function resolveDirectApply(
+  props: ResolveDirectApplyProps,
+): TodoAttachment | null {
+  const { db, sessionId, call } = props;
+
+  if (!sessionId || call.type === 'list') {
+    return null;
+  }
+
+  const attachments = getTodoAttachmentsBySession(db, sessionId);
+
+  if (attachments.length === 0) {
+    return null;
+  }
+
+  if (call.type === 'create') {
+    const parentId = call.input.parent_id;
+
+    if (parentId === null || parentId === undefined || !getTodo(db, parentId)) {
+      return null;
+    }
+
+    return (
+      attachments.find(
+        (attachment) =>
+          attachment.mode === 'keep_working' &&
+          isTodoInAttachmentSubtree(db, attachment, parentId),
+      ) ?? null
+    );
+  }
+
+  const targetId = call.input.id;
+
+  const attachment = attachments.find((candidate) =>
+    isTodoInAttachmentSubtree(db, candidate, targetId),
+  );
+
+  if (!attachment) {
+    return null;
+  }
+
+  if (call.type === 'update') {
+    if (attachment.mode === 'keep_working') {
+      return attachment;
+    }
+
+    if (
+      attachment.mode === 'allow_status_updates' &&
+      isStatusOnlyUpdate(call.input)
+    ) {
+      return attachment;
+    }
+
+    return null;
+  }
+
+  return attachment.mode === 'keep_working' ? attachment : null;
+}
+
+type ApplyToolCallDirectlyProps = {
+  db: Database;
+  attachment: TodoAttachment;
+  call: TodoToolCall;
+};
+
+export function applyToolCallDirectly(
+  props: ApplyToolCallDirectlyProps,
+): string {
+  const { db, attachment, call } = props;
+  const note = `(applied directly — session mode: ${attachment.mode})`;
+
+  switch (call.type) {
+    case 'create': {
+      const created = createTodosFromDraftTree(db, call.input, 'agent');
+
+      return [
+        created.length === 1
+          ? `Todo created: #${created[0].id} "${created[0].todo}" ${note}`
+          : `Created ${created.length} todos ${note}:`,
+        ...created.slice(1).map((todo) => `- #${todo.id} "${todo.todo}"`),
+      ].join('\n');
+    }
+
+    case 'update': {
+      const before = getTodo(db, call.input.id);
+      const updated = updateTodo(db, call.input);
+
+      if (!updated) {
+        return `Todo not found: #${call.input.id}`;
+      }
+
+      const statusLine =
+        before && before.status !== updated.status
+          ? `Status ${before.status} -> ${updated.status}. `
+          : '';
+
+      return `Todo updated: #${updated.id} "${updated.todo}". ${statusLine}${note}`;
+    }
+
+    case 'delete': {
+      const todo = getTodo(db, call.input.id);
+      const deleted = deleteTodo(db, call.input.id);
+
+      return deleted
+        ? `Todo deleted: "${todo?.todo ?? call.input.id}" (id: #${call.input.id}, including descendants) ${note}`
+        : `Todo not found: #${call.input.id}`;
+    }
+
+    default:
+      return 'Nothing to apply.';
+  }
+}
+
+export function agentInstructions(alias: string, prefix: string): string {
   return `## Todo (${alias} tools)
 
 When creating todos:
@@ -169,7 +320,7 @@ After the CLI returns, apply the draft using the reply instructions included in 
 - \`!${alias} decline <draft_id>\`
 
 List policy:
-- For \`list\`, omit \`filter\` for active todos (\`pending\` + \`in_progress\`; not \`done\` or \`cancelled\`), same as \`!${alias} list\` with no filter. If \`filter\` is set, it must be a non-empty array of statuses to include (e.g. \`["in_progress"]\`, \`["done"]\`, or all four for everything). Combine statuses as needed.
+- For \`list\`, omit \`filter\` for active todos (\`pending\` + \`in_progress\`; not \`done\`), same as \`${prefix}${alias} list\` with no filter. If \`filter\` is set, it must be a non-empty array of statuses to include (e.g. \`["in_progress"]\`, \`["done"]\`, or all three for everything). Combine statuses as needed.
 - If the user mentions a todo by copied ID (for example \`#154\`) and you need its context before answering or mutating, call \`list\` with \`id: 154\` first. ID-scoped \`list\` returns the todo, its parent, direct children, and an ancestry branch; use \`desc: true\` when the todo description matters.
 
 Output policy:
@@ -180,12 +331,30 @@ Output policy:
 `;
 }
 
-export async function executeTool(params: {
+type ExecuteToolProps = {
   alias: string;
+  prefix: string;
   call: TodoToolCall;
   db: Database;
-}): Promise<string> {
-  const cmd = `!${params.alias}`;
+  sessionId?: string | null;
+};
+
+export async function executeTool(params: ExecuteToolProps): Promise<string> {
+  const cmd = `${params.prefix}${params.alias}`;
+
+  const attachment = resolveDirectApply({
+    db: params.db,
+    sessionId: params.sessionId ?? null,
+    call: params.call,
+  });
+
+  if (attachment) {
+    return applyToolCallDirectly({
+      db: params.db,
+      attachment,
+      call: params.call,
+    });
+  }
 
   switch (params.call.type) {
     case 'list': {

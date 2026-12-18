@@ -7,6 +7,8 @@ import { runTodoAgent } from '../../agent';
 import { parseTodoToolCalls } from '../../ai/parse';
 import { buildSystemPrompt } from '../../ai/prompt';
 import type { TodoToolCall } from '../../ai/schema';
+import { applyToolCallDirectly, resolveDirectApply } from '../../ai/tooling';
+import type { TodoAttachment } from '../../db/attachments';
 import { createDraftSessionId, storeDraft } from '../../db/drafts';
 import { listTodos } from '../../db/todos';
 import {
@@ -22,6 +24,11 @@ type AiListResult = {
   text: string;
 };
 
+type AiAppliedResult = {
+  type: 'applied';
+  text: string;
+};
+
 type AiReviewSessionResult = {
   type: 'review_session';
   sessionId: string;
@@ -33,7 +40,7 @@ type AiErrorResult = {
 };
 
 export type AiCommandResult =
-  AiListResult | AiReviewSessionResult | AiErrorResult;
+  AiListResult | AiAppliedResult | AiReviewSessionResult | AiErrorResult;
 
 function parsePromptArgument(value: unknown): string {
   if (Array.isArray(value)) {
@@ -65,6 +72,7 @@ export async function handleAiCommand(params: {
   arguments: Record<string, unknown>;
   options: Record<string, unknown>;
   agent: PluginAgentService;
+  sessionId: string | null;
 }): Promise<AiCommandResult> {
   const userPrompt = parsePromptArgument(params.arguments.prompt);
 
@@ -148,6 +156,37 @@ export async function handleAiCommand(params: {
           ? emptyTodoListMessage(statusFilter)
           : formatTodoTree(filtered, desc),
     };
+  }
+
+  const mutatingCalls = calls.filter((call) => call.type !== 'list');
+  const attachments: TodoAttachment[] = [];
+  let allDirect = mutatingCalls.length > 0;
+
+  for (const call of mutatingCalls) {
+    const attachment = resolveDirectApply({
+      db: params.db,
+      sessionId: params.sessionId,
+      call,
+    });
+
+    if (!attachment) {
+      allDirect = false;
+      break;
+    }
+
+    attachments.push(attachment);
+  }
+
+  if (allDirect) {
+    const lines = mutatingCalls.map((call, index) =>
+      applyToolCallDirectly({
+        db: params.db,
+        attachment: attachments[index],
+        call,
+      }),
+    );
+
+    return { type: 'applied', text: lines.join('\n') };
   }
 
   const sessionId = createDraftSessionId();
