@@ -132,14 +132,31 @@ export async function handleReviseCommand(params: {
     };
   }
 
-  const newDraftId = storeTodoDraft(params.db, {
-    sessionId: createTodoDraftSessionId(),
-    kind: 'create',
-    input: call.input,
-    originalPrompt: `${draft.originalPrompt} (revised: ${corrections})`,
-  });
+  const newDraftId = params.db
+    .transaction(() => {
+      if (getTodoDraft(params.db, draftId)?.sessionId !== draft.sessionId) {
+        return null;
+      }
 
-  deleteTodoDraft(params.db, draftId);
+      const id = storeTodoDraft(params.db, {
+        sessionId: createTodoDraftSessionId(),
+        kind: 'create',
+        input: call.input,
+        originalPrompt: `${draft.originalPrompt} (revised: ${corrections})`,
+      });
+
+      deleteTodoDraft(params.db, draftId);
+
+      return id;
+    })
+    .immediate();
+
+  if (newDraftId === null) {
+    return {
+      type: 'error',
+      message: `Draft #${draftId} is no longer pending.`,
+    };
+  }
 
   const cmd = `!${params.alias}`;
 

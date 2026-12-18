@@ -15,6 +15,13 @@ export const declineDefinition = (
       required: true,
     },
   ],
-  options: [],
+  options: [
+    {
+      name: 'draft_ref',
+      flag: '--draft-ref',
+      kind: 'string',
+      summary: 'Expected draft instance.',
+    },
+  ],
   examples: [`${prefix}${alias} decline 7`],
 });

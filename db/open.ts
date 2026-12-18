@@ -2,6 +2,7 @@ import { join } from 'path';
 
 import { Database } from 'bun:sqlite';
 
+import { createDraftNoticesTable } from '../draft-notifications';
 
 import { createTodoAttachmentsTable } from './attachments';
 import { createTodoDraftsTable } from './drafts';
@@ -133,6 +134,7 @@ export function openDb(): Database {
   createTodoTable(db);
   createTodoAttachmentsTable(db);
   createTodoDraftsTable(db);
+  createDraftNoticesTable(db);
 
   return db;
 }

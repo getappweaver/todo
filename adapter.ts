@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
+import type { NotificationPublisher } from '@src/core/notifications';
 import type {
   PluginIdentity,
   PluginAgentService,
@@ -34,7 +35,10 @@ import { adaptShowCommand } from './commands/show/adapter';
 import { adaptStartCommand } from './commands/start/adapter';
 import { adaptUnfocusCommand } from './commands/unfocus/adapter';
 import { adaptUpdateCommand } from './commands/update/adapter';
+import { getDraft } from './db/drafts';
+import { commitTodoReview } from './db/live-status';
 import { commandDefinition } from './definition';
+import { closeResolvedDraftNotices } from './draft-notifications';
 import type { TodoCommandAdapterParams } from './types/adapter-params';
 
 type TodoSubcommand =
@@ -161,6 +165,7 @@ export async function handleTodo(params: {
   sessionId: string | null;
   agent: PluginAgentService;
   sessions?: PluginSessionDirectory | undefined;
+  notifications?: NotificationPublisher | undefined;
   sessionLauncher?: PluginSessionLauncher | undefined;
   jsonPayload?: unknown;
   helpText: (alias: string, prefix: string) => string[];
@@ -198,7 +203,7 @@ export async function handleTodo(params: {
 
     const adapter = subcommandAdapters[parsed.subcommand];
 
-    return await adapter({
+    const adapterParams = {
       prefix: params.prefix,
       alias: params.alias,
       db: params.db,
@@ -212,7 +217,66 @@ export async function handleTodo(params: {
       jsonPayload: params.jsonPayload,
       sendReply: params.sendReply,
       promptFn: params.promptFn,
-    });
+    };
+
+    const reviewing =
+      parsed.subcommand === 'accept' || parsed.subcommand === 'decline';
+
+    const draftRef = parsed.options.draft_ref;
+
+    const result = reviewing
+      ? commitTodoReview(params.db, () => {
+          if (typeof draftRef === 'string') {
+            const id = Number(parsed.arguments.target ?? parsed.arguments.id);
+
+            if (
+              !Number.isSafeInteger(id) ||
+              getDraft(params.db, id)?.sessionId !== draftRef
+            ) {
+              return 'This draft is no longer pending.';
+            }
+          }
+
+          return parsed.subcommand === 'accept'
+            ? adaptAcceptCommand(adapterParams)
+            : adaptDeclineCommand(adapterParams);
+        })
+      : await adapter(adapterParams);
+
+    if (reviewing || parsed.subcommand === 'revise') {
+      await closeResolvedDraftNotices(params.db, params.notifications);
+    }
+
+    if (
+      params.source === 'web' &&
+      reviewing &&
+      typeof draftRef === 'string' &&
+      typeof result === 'string'
+    ) {
+      return {
+        kind: 'ui',
+        version: 1,
+        meta: { command: params.alias, subcommand: 'drafts' },
+        stylesheets: [
+          {
+            id: 'todo-draft-review-result',
+            cssText:
+              '.todo-draft-review-result { user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }',
+          },
+        ],
+        tree: {
+          type: 'element',
+          tag: 'text',
+          props: {
+            className: 'todo-draft-review-result',
+            whiteSpace: 'pre-wrap',
+          },
+          children: [{ type: 'text', value: result }],
+        },
+      };
+    }
+
+    return result;
   } catch (err) {
     return String(err instanceof Error ? err.message : err);
   }

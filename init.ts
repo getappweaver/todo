@@ -12,12 +12,14 @@ import {
   type PluginInvocationContext,
   type PluginContext,
 } from '@src/core/plugin';
+import { log } from '@src/logger';
 import type { WebNodeRoot } from '@src/web/ui-schema';
 
 import { handleTodo } from './adapter';
 import { aiDefinition } from './ai';
 import { openDb } from './db/open';
 import { commandDefinition } from './definition';
+import { closeResolvedDraftNotices } from './draft-notifications';
 import { getTodoHelpLines } from './help';
 import { todoSearchProviders } from './search-provider';
 import { todoStories } from './stories';
@@ -65,6 +67,7 @@ export const TodoPlugin: BotPlugin = {
       sessionId: context.sessionId ?? null,
       agent: context.agent,
       sessions: TodoPluginContext.sessions,
+      notifications: TodoPluginContext.notifications,
       sessionLauncher: context.sessionLauncher,
       jsonPayload: context.jsonPayload,
       helpText: TodoPlugin.helpText,
@@ -77,6 +80,14 @@ export const TodoPlugin: BotPlugin = {
   onInit: (ctx: PluginContext) => {
     TodoPluginContext = ctx;
     TodoPluginDb = openDb();
+
+    void closeResolvedDraftNotices(TodoPluginDb, ctx.notifications).catch(
+      (error) => {
+        log.warn(
+          `Could not reconcile Todo draft notifications: ${String(error)}`,
+        );
+      },
+    );
   },
   helpText: (alias: string, prefix: string) => [
     `Todos: nested tasks with branch winners and status (pending, in progress, done). Use ${prefix}${alias} ai for natural-language drafts (accept/decline/revise); use ${prefix}${alias} add, pick (web), current, next, and update for direct control.`,

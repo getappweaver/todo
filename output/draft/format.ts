@@ -168,20 +168,33 @@ export function formatDraftBlock(params: {
 
 export function formatDraftDetail(params: {
   draft: TodoDraftRow;
-  cmd: string;
+  cmd: string | null;
   currentTodo: Todo | null;
 }): string {
+  const reply =
+    params.cmd === null
+      ? []
+      : [
+          '',
+          formatDraftReply(
+            params.cmd,
+            params.draft.id,
+            params.draft.kind,
+            '  ',
+          ),
+        ];
+
   if (params.draft.kind === 'create') {
     return [
-      `You can accept all below by ${params.cmd} accept all`,
-      '',
+      ...(params.cmd === null
+        ? []
+        : [`You can accept all below by ${params.cmd} accept all`, '']),
       `Draft #${params.draft.id} [create]:`,
       '',
       formatCreateDraftTree(params.draft.input),
       '',
       `  prompt      : ${params.draft.originalPrompt}`,
-      '',
-      formatDraftReply(params.cmd, params.draft.id, 'create', '  '),
+      ...reply,
     ].join('\n');
   }
 
@@ -215,8 +228,7 @@ export function formatDraftDetail(params: {
       targetLine,
       ...(fieldLines.length > 0 ? fieldLines : ['  (no fields set)']),
       `  prompt      : ${params.draft.originalPrompt}`,
-      '',
-      formatDraftReply(params.cmd, params.draft.id, 'update', '  '),
+      ...reply,
     ].join('\n');
   }
 
@@ -224,8 +236,7 @@ export function formatDraftDetail(params: {
     `Draft #${params.draft.id} [delete]:`,
     `  target todo id: ${params.draft.input.id}`,
     `  prompt        : ${params.draft.originalPrompt}`,
-    '',
-    formatDraftReply(params.cmd, params.draft.id, 'delete', '  '),
+    ...reply,
   ].join('\n');
 }
 

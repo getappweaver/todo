@@ -10,5 +10,9 @@ export function adaptAcceptCommand(params: TodoCommandAdapterParams): string {
     arguments: params.parsed.arguments,
   });
 
-  return result.message;
+  return params.source === 'web' &&
+    typeof params.parsed.options.draft_ref === 'string' &&
+    result.type === 'success'
+    ? result.summary
+    : result.message;
 }

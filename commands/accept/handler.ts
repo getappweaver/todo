@@ -21,7 +21,8 @@ function parseRequiredString(value: unknown): string | null {
 }
 
 export type AcceptCommandResult =
-  { type: 'error'; message: string } | { type: 'success'; message: string };
+  | { type: 'error'; message: string }
+  | { type: 'success'; message: string; summary: string };
 
 export function handleAcceptCommand(params: {
   prefix: string;
@@ -46,6 +47,7 @@ export function handleAcceptCommand(params: {
       return {
         type: 'success',
         message: 'No pending drafts.',
+        summary: 'No pending drafts.',
       };
     }
 
@@ -72,7 +74,6 @@ export function handleAcceptCommand(params: {
         }
 
         case 'update': {
-          deleteTodoDraft(params.db, draft.id);
           const updated = updateTodoFromDraft(params.db, draft);
 
           if (!updated) {
@@ -80,6 +81,7 @@ export function handleAcceptCommand(params: {
               `Draft #${draft.id}: todo #${draft.input.id} not found — skipped`,
             );
           } else {
+            deleteTodoDraft(params.db, draft.id);
             results.push(`#${updated.id} updated`);
           }
 
@@ -87,13 +89,12 @@ export function handleAcceptCommand(params: {
         }
 
         case 'delete': {
-          deleteTodoDraft(params.db, draft.id);
-
           if (!deleteTodoFromDraft(params.db, draft)) {
             errors.push(
               `Draft #${draft.id}: todo #${draft.input.id} not found — skipped`,
             );
           } else {
+            deleteTodoDraft(params.db, draft.id);
             results.push(`#${draft.input.id} deleted`);
           }
 
@@ -105,6 +106,7 @@ export function handleAcceptCommand(params: {
     return {
       type: 'success',
       message: formatAcceptedAllDraftsResult({ results, errors }),
+      summary: `Accepted ${results.length} draft(s).${errors.length > 0 ? ` Skipped ${errors.length}.` : ''}`,
     };
   }
 
@@ -134,10 +136,12 @@ export function handleAcceptCommand(params: {
     return {
       type: 'success',
       message: formatAcceptedCreateDraftResult(created),
+      summary:
+        created.length === 1
+          ? `Created Todo #${created[0]!.id}.`
+          : `Created Todo #${created[0]!.id} and ${created.length - 1} subtask(s).`,
     };
   }
-
-  deleteTodoDraft(params.db, draftId);
 
   if (draft.kind === 'update') {
     const updated = updateTodoFromDraft(params.db, draft);
@@ -149,9 +153,12 @@ export function handleAcceptCommand(params: {
       };
     }
 
+    deleteTodoDraft(params.db, draftId);
+
     return {
       type: 'success',
       message: `Todo updated.\n${formatTodoDetail(updated)}`,
+      summary: `Updated Todo #${updated.id}.`,
     };
   }
 
@@ -165,8 +172,11 @@ export function handleAcceptCommand(params: {
     };
   }
 
+  deleteTodoDraft(params.db, draftId);
+
   return {
     type: 'success',
     message: `Todo ${label} (id: #${draft.input.id}) deleted (and all descendants).`,
+    summary: `Deleted Todo #${draft.input.id} and any subtasks.`,
   };
 }

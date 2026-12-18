@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import type { z } from 'zod';
 
+import type { NotificationPublisher } from '@src/core/notifications';
 
 import {
   getTodoAttachmentsBySession,
@@ -17,6 +18,10 @@ import {
   listTodosInSubtree,
   updateTodo,
 } from '../db/todos';
+import {
+  publishDraftNotice,
+  todoResourceProviderId,
+} from '../draft-notifications';
 import { formatDraftReply, hasDraftChildren } from '../output/draft/format';
 import {
   formatTodoContext,
@@ -314,10 +319,12 @@ When creating todos:
 - Each node uses the same shape inside \`children\`:
   { todo, parent_id: null, description, tags, children? }
 
-After the CLI returns, apply the draft using the reply instructions included in the output:
-- \`!${alias} accept <draft_id>\`
-- \`!${alias} revise <draft_id> <corrections>\`
-- \`!${alias} decline <draft_id>\`
+The user reviews drafts from the notification inbox. If a notification cannot be published, relay the CLI's preview and fallback reply commands, which use the active command prefix. Do not approve drafts yourself.
+
+Attachment modes:
+- When this session is attached to one or more Todos (each with its own mode), include your AppWeaver session ID from the runtime context as a top-level \`"sessionId"\` field in mutating tool JSON: \`{"sessionId":"ses_...","input":{...},"original_prompt":"..."}\`.
+- Status-only updates inside an \`allow_status_updates\` attachment's subtree and create/update/delete inside a \`keep_working\` attachment's subtree may then be applied directly under that attachment's mode; the output says so and there is no draft to accept. Relay it verbatim.
+- Everything else (outside every attached subtree, mixed-field updates under \`allow_status_updates\`, unattached sessions, \`wait_for_review\`) still creates a draft for the user to review.
 
 List policy:
 - For \`list\`, omit \`filter\` for active todos (\`pending\` + \`in_progress\`; not \`done\`), same as \`${prefix}${alias} list\` with no filter. If \`filter\` is set, it must be a non-empty array of statuses to include (e.g. \`["in_progress"]\`, \`["done"]\`, or all three for everything). Combine statuses as needed.
@@ -326,8 +333,7 @@ List policy:
 Output policy:
 - For \`list\`, return the tool output verbatim. It includes status markers (\`[ ]\`, \`[~]\`, etc.) and todo IDs. Do not rewrite it or drop this context.
 - For mutating calls (\`create\`, \`update\`, \`delete\`), return the CLI output to the user verbatim.
-- Do NOT summarize, shorten, or replace it with only "Created draft #...".
-- The user must see the full draft preview text and reply commands exactly as returned.
+- When the tool reports that the draft is ready in the inbox, relay that short confirmation without duplicating the preview in chat. Otherwise relay the fallback preview and reply commands or the direct-apply confirmation as returned.
 `;
 }
 
@@ -337,10 +343,23 @@ type ExecuteToolProps = {
   call: TodoToolCall;
   db: Database;
   sessionId?: string | null;
+  notifications?: NotificationPublisher;
 };
 
 export async function executeTool(params: ExecuteToolProps): Promise<string> {
   const cmd = `${params.prefix}${params.alias}`;
+
+  const notify = (id: number) =>
+    publishDraftNotice({
+      db: params.db,
+      publisher: params.notifications,
+      providerId: todoResourceProviderId,
+      id,
+    });
+
+  function notifiedDraft(id: number): string {
+    return `Todo draft #${id} is ready for review. Open it from the 🔔 notification inbox.`;
+  }
 
   const attachment = resolveDirectApply({
     db: params.db,
@@ -399,7 +418,9 @@ export async function executeTool(params: ExecuteToolProps): Promise<string> {
         originalPrompt: params.call.original_prompt,
       });
 
-      return formatCreatePreview(draftId, params.call, cmd);
+      return (await notify(draftId))
+        ? notifiedDraft(draftId)
+        : formatCreatePreview(draftId, params.call, cmd);
     }
 
     case 'update': {
@@ -410,7 +431,9 @@ export async function executeTool(params: ExecuteToolProps): Promise<string> {
         originalPrompt: params.call.original_prompt,
       });
 
-      return formatUpdatePreview(draftId, params.call, params.db, cmd);
+      return (await notify(draftId))
+        ? notifiedDraft(draftId)
+        : formatUpdatePreview(draftId, params.call, params.db, cmd);
     }
 
     case 'delete': {
@@ -421,7 +444,9 @@ export async function executeTool(params: ExecuteToolProps): Promise<string> {
         originalPrompt: params.call.original_prompt,
       });
 
-      return formatDeletePreview(draftId, params.call, params.db, cmd);
+      return (await notify(draftId))
+        ? notifiedDraft(draftId)
+        : formatDeletePreview(draftId, params.call, params.db, cmd);
     }
   }
 }

@@ -5,6 +5,7 @@ import {
   isTodoInAttachedSubtree,
 } from '../../db/attachments';
 import { getTodo } from '../../db/todos';
+import { readTodoDraftAction } from '../../draft-notifications';
 import { getTodoAiSettings } from '../../settings';
 import type { TodoCommandAdapterParams } from '../../types/adapter-params';
 
@@ -136,6 +137,7 @@ export function adaptListCommand(
         );
       },
       hasLiveStatus: (id) => isTodoInAttachedSubtree(params.db, id),
+      readDraftAction: (id) => readTodoDraftAction(params.db, id),
       aiSettings,
       agentDefaults: params.agent.getDefaults(),
       effectiveModel: params.agent.getEffectiveModel({

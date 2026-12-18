@@ -54,6 +54,9 @@ Create and update operations can be stored as **drafts** so you can review befor
 - When the bot suggests a create/update/delete (e.g. from `/todo ai`), you get a draft ID.
 - Use `/todo accept <draft_id>` to apply the change, or `/todo decline <draft_id>` to discard.
 - For **create** drafts only, `/todo revise <draft_id> <corrections>` sends your corrections to the AI and replaces the draft with a revised one.
+- When a Todo agent tool saves a draft, its notification opens a preview with **Accept** and **Decline**. The affected Todo row shows a clickable 🔔 while a notified draft is pending. A proposed subtask shows the bell on its parent; a proposed root has only the inbox entry until it exists.
+- When a notification is saved, the tool returns a short confirmation with the draft ID. If the tool cannot publish a notification, it returns the full preview and review commands using the configured command prefix.
+- Accepting a draft from the review dialog shows a short, selectable confirmation with the affected Todo ID.
 
 ## Session attachments
 

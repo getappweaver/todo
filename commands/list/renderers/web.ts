@@ -39,6 +39,7 @@ type ListRepresentation = BaseListRepresentation & {
   readStatus?: (id: number) => ListItem['status'] | null;
   readItem?: (id: number) => ListItem | null;
   hasLiveStatus?: (id: number) => boolean;
+  readDraftAction?: (id: number) => WebAction | null;
 };
 
 /** Matches `WebRefreshSchema` (list re-fetch after a mutating action). */
@@ -79,6 +80,7 @@ type TodoListWebContext = WebRenderContext & {
   readStatus?: ListRepresentation['readStatus'];
   readItem?: ListRepresentation['readItem'];
   hasLiveStatus?: ListRepresentation['hasLiveStatus'];
+  readDraftAction?: ListRepresentation['readDraftAction'];
 };
 
 const TODO_TEXT_STATUS: Record<ListItem['status'], string> = {
@@ -2151,6 +2153,7 @@ function renderTodoItemRowInner(
 ): WebNode {
   const title = `${item.isPriorityWinner ? '🏆 ' : ''}${item.text}`;
   const sessionOpen = representation.isSessionOpen?.(item.id) === true;
+  const draftAction = representation.readDraftAction?.(item.id);
 
   const mainChildren: WebNode[] = [
     {
@@ -2184,6 +2187,21 @@ function renderTodoItemRowInner(
                 badgeCount: null,
                 sessionOpen,
               }),
+            ]
+          : []),
+        ...(draftAction
+          ? [
+              {
+                type: 'element' as const,
+                tag: 'button' as const,
+                props: {
+                  label: '🔔',
+                  ariaLabel: `Review pending draft for Todo #${item.id}`,
+                  title: 'Review pending draft',
+                  className: 'todo-details-trigger',
+                  action: draftAction,
+                },
+              },
             ]
           : []),
         ...(item.description?.trim()
@@ -2260,6 +2278,7 @@ function itemFragmentKey(
   }
 
   if (
+    representation.readDraftAction ||
     representation.hasLiveStatus?.(item.id)
   ) {
     return todoItemRefreshKey(item.id);
@@ -2299,7 +2318,8 @@ function renderTodoItemRow(
         };
       }),
       fragmentRefreshKey: key,
-      ...(representation.hasLiveStatus?.(item.id)
+      ...(representation.readDraftAction ||
+      representation.hasLiveStatus?.(item.id)
         ? {}
         : { fragmentRefreshLocal: true }),
     },
@@ -3026,6 +3046,14 @@ function renderList({
       ? { hasDirectAttachment: context.hasDirectAttachment }
       : {}),
     ...(context.isSessionOpen ? { isSessionOpen: context.isSessionOpen } : {}),
+    ...(context.readDraftAction
+      ? {
+          readDraftAction: context.readDraftAction,
+          ...(!snapshot.data.prioritizing && context.readItem
+            ? { readItem: context.readItem }
+            : {}),
+        }
+      : {}),
     ...(context.readStatus &&
     !snapshot.data.prioritizing &&
     statuses.includes('pending') &&

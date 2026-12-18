@@ -6,11 +6,13 @@ import { SearchV1 } from '@src/capabilities/search.v1';
 import { defineCapabilityProvider } from '@src/capabilities/types';
 import type { WebNodeRoot } from '@src/web/ui-schema';
 
+import { renderDraftResource } from './commands/drafts/review-web';
 import { isActiveListTodo } from './commands/list/db';
 import { handleListCommand } from './commands/list/handler';
 import { renderListWeb } from './commands/list/renderers/web';
 import { createListRepresentation } from './commands/list/representation/builder';
 import { getFocusId, getSubtreeTodoIds, getTodo } from './db/todos';
+import { readTodoDraftAction } from './draft-notifications';
 import { getTodoAiSettings } from './settings';
 import type { Todo } from './types/todos';
 
@@ -137,6 +139,14 @@ export function todoSearchProviders({
       contract: ResourceViewV1,
       operations: {
         [ResourceViewV1.operations.open.id]: ({ input }) => {
+          if (input.resourceType === 'draft') {
+            return renderDraftResource({
+              db: getDb(),
+              alias,
+              resourceId: input.resourceId,
+            });
+          }
+
           const id = /^\d+$/.test(input.resourceId)
             ? Number(input.resourceId)
             : NaN;
@@ -226,6 +236,7 @@ export function todoSearchProviders({
               prefix: '/',
               aiSettings: getTodoAiSettings(db),
               focusedTodoId: todo.id,
+              readDraftAction: (id) => readTodoDraftAction(db, id),
             }),
           };
         },
