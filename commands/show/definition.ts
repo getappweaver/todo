@@ -5,6 +5,7 @@ export const showDefinition = (
   alias: string,
 ): SubcommandDefinition => ({
   name: 'show',
+  webSessionRestore: true,
   summary: 'Show detail for a single todo.',
   aliases: [],
   arguments: [

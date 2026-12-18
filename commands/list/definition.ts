@@ -10,6 +10,7 @@ export const listDefinition = (
   alias: string,
 ): SubcommandDefinition => ({
   name: 'list',
+  webSessionRestore: true,
   summary: 'List todos in the current scope or a selected subtree.',
   aliases: [],
   arguments: [

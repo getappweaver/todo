@@ -3307,6 +3307,10 @@ function renderList({
     kind: 'ui',
     version: 1,
     meta: { ...representation.meta, ...representation.data.listInvocation },
+    sessionRestorePayload: {
+      arguments: { rootId: representation.data.scope?.rootId ?? null },
+      options: representation.data.listInvocation.options,
+    },
     ...(representation.hasLiveStatus || representation.hasDirectAttachment
       ? { refreshOnKey: todoAttachmentScopeRefreshKey }
       : {}),
