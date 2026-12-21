@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { AgentBackendName } from '@src/db';
+import type { PluginSessionBackendOption } from '@src/core/plugin';
 import type { SubcommandDefinition } from '@src/system/command-definition';
 import type { WebAction, WebNode, WebNodeRoot } from '@src/web/ui-schema';
 
@@ -13,6 +13,7 @@ import {
   hasTodoAttachmentOverlap,
   saveTodoAttachment,
   type AttachmentMode,
+  type TodoAttachment,
 } from '../db/attachments';
 import { publishTodoAttachmentScopeChange } from '../db/live-status';
 import { getTodo } from '../db/todos';
@@ -29,7 +30,7 @@ const pendingAssignments = new Set<number>();
 
 const launchFieldsSchema = z.object({
   options: z.object({
-    model: z.string().trim().min(1).max(500),
+    model: z.string().trim().max(500).optional(),
     prompt: z.string().trim().min(1).max(32_000),
   }),
 });
@@ -59,6 +60,18 @@ export const assignmentDefinition: SubcommandDefinition = {
       name: 'new_session',
       flag: '--new-session',
       summary: 'Open the new session assignment dialog in the web UI.',
+      kind: 'boolean',
+    },
+    {
+      name: 'current_session',
+      flag: '--current-session',
+      summary: 'Attach the current session and send it the prompt (web UI).',
+      kind: 'boolean',
+    },
+    {
+      name: 'tabbed',
+      flag: '--tabbed',
+      summary: 'Internal: submit from the tabbed assignment modal.',
       kind: 'boolean',
     },
     {
@@ -104,14 +117,57 @@ function select({ name, choices, value }: AssignmentSelectProps): WebNode {
   };
 }
 
+type RefreshSelectProps = {
+  name: string;
+  choices: Record<string, string>;
+  value: string;
+  action: WebAction;
+  formOptionFieldNames: string[];
+};
+
+function refreshSelect({
+  name,
+  choices,
+  value,
+  action,
+  formOptionFieldNames,
+}: RefreshSelectProps): WebNode {
+  return {
+    type: 'element',
+    tag: 'select',
+    props: {
+      formFieldName: name,
+      ariaLabel:
+        name === 'backend'
+          ? 'AI backend'
+          : name === 'model_source'
+            ? 'AI model source'
+            : name,
+      value,
+      choices: Object.keys(choices),
+      choiceLabels: choices,
+      action,
+      formOptionFieldNames,
+    },
+  };
+}
+
 type NewAssignmentProps = {
   params: TodoCommandAdapterParams;
   id: number;
   title: string;
 };
 
-function agentBackend(value: unknown): AgentBackendName | null {
-  return value === 'opencode' || value === 'cursor' ? 'opencode' : null;
+function defaultBackendOptions(): PluginSessionBackendOption[] {
+  return [
+    {
+      id: 'opencode',
+      label: 'OpenCode',
+      backend: 'opencode',
+      acpProviderId: null,
+      supportsModelSource: true,
+    },
+  ];
 }
 
 function submittedString(value: unknown): string | null {
@@ -126,7 +182,7 @@ type NewSessionPromptProps = {
   prompt: string;
 };
 
-function buildNewSessionPrompt({
+function buildAttachmentPrompt({
   id,
   title,
   description,
@@ -158,16 +214,42 @@ function buildNewSessionPrompt({
   return lines.join('\n');
 }
 
-async function newAssignment({
+type NewSessionModel = Awaited<
+  ReturnType<
+    NonNullable<TodoCommandAdapterParams['sessionLauncher']>['listModels']
+  >
+>[number];
+
+type NewSessionFormState = {
+  creating: boolean;
+  prompt: string;
+  mode: AttachmentMode | undefined;
+  notice: string | null;
+  overlap: boolean;
+  selectedBackendId: string | null;
+  backendOptions: PluginSessionBackendOption[];
+  activeBackendOption: PluginSessionBackendOption;
+  effectiveBackendOption: PluginSessionBackendOption;
+  backendError: string | null;
+  source: string;
+  sourceLabels: Record<string, string>;
+  defaults: ReturnType<TodoCommandAdapterParams['agent']['getDefaults']>;
+  model: string;
+  models: NewSessionModel[];
+  modelChoices: string[];
+  modelLabels: Record<string, string>;
+};
+
+type ResolveNewSessionFormStateProps = {
+  params: TodoCommandAdapterParams;
+  id: number;
+};
+
+async function resolveNewSessionFormState({
   params,
   id,
-  title,
-}: NewAssignmentProps): Promise<string | WebNodeRoot> {
-  const { db, sessionLauncher, alias, parsed, agent } = params;
-
-  if (params.source !== 'web' || !sessionLauncher) {
-    return 'New session assignment is available in the interactive web UI.';
-  }
+}: ResolveNewSessionFormStateProps): Promise<NewSessionFormState> {
+  const { db, parsed, agent, sessionLauncher } = params;
 
   const options = z
     .object({ options: z.record(z.string(), z.unknown()) })
@@ -176,46 +258,65 @@ async function newAssignment({
   const submitted = options.success ? options.data.options : {};
   const creating = 'model' in submitted || 'prompt' in submitted;
   const prompt = typeof submitted.prompt === 'string' ? submitted.prompt : '';
-  const mode = attachmentModes.find((value) => value === parsed.options.mode);
+
+  const mode =
+    attachmentModes.find((value) => value === parsed.options.mode) ??
+    attachmentModes.find((value) => value === submitted.mode);
+
   const settings = getTodoAiSettings(db);
   const defaults = agent.getDefaults();
 
-  const back: WebAction = {
-    type: 'command',
-    command: alias,
-    subcommand: 'assignment',
-    arguments: { id },
-    options: {},
-    recordInTimeline: false,
-  };
+  const backendOptions =
+    sessionLauncher?.listBackends() ?? defaultBackendOptions();
+
+  const activeBackendId = sessionLauncher?.getActiveBackendId() ?? 'opencode';
+
+  const activeBackendOption =
+    backendOptions.find((option) => option.id === activeBackendId) ??
+    backendOptions[0]!;
 
   let notice: string | null = null;
   let backendError: string | null = null;
-  let backend = agentBackend(settings.backend);
+
+  let selectedBackendId: string | null =
+    settings.backend === 'opencode' || settings.backend === 'cursor'
+      ? 'opencode'
+      : null;
 
   if ('backend' in submitted) {
     if (submitted.backend === 'default' || submitted.backend === '') {
-      backend = null;
-    } else if (submitted.backend === 'opencode') {
-      backend = 'opencode';
+      selectedBackendId = null;
+    } else if (
+      typeof submitted.backend === 'string' &&
+      backendOptions.some((option) => option.id === submitted.backend)
+    ) {
+      selectedBackendId = submitted.backend;
     } else {
-      backendError = 'Backend must be opencode.';
+      backendError = 'Choose an available AI backend.';
     }
   }
+
+  const effectiveBackendOption =
+    (selectedBackendId
+      ? backendOptions.find((option) => option.id === selectedBackendId)
+      : activeBackendOption) ?? backendOptions[0]!;
 
   const source =
     submittedString(submitted.model_source) ?? settings.modelSource ?? 'core';
 
-  const model = submittedString(submitted.model) ?? settings.model ?? '';
-  const effectiveBackend = backend ?? defaults.backend;
+  const model = effectiveBackendOption.supportsModelSource
+    ? (submittedString(submitted.model) ?? settings.model ?? '')
+    : (submittedString(submitted.model) ?? '');
 
   let sourceOptions: Array<{ alias: string; title: string }> = [];
 
-  try {
-    sourceOptions =
-      (await agent.getAvailableModelSources?.().catch(() => [])) ?? [];
-  } catch (error) {
-    notice ??= error instanceof Error ? error.message : String(error);
+  if (effectiveBackendOption.supportsModelSource) {
+    try {
+      sourceOptions =
+        (await agent.getAvailableModelSources?.().catch(() => [])) ?? [];
+    } catch (error) {
+      notice ??= error instanceof Error ? error.message : String(error);
+    }
   }
 
   if (sourceOptions.length === 0) {
@@ -232,93 +333,333 @@ async function newAssignment({
     sourceLabels[source] = source;
   }
 
-  let models: Awaited<ReturnType<typeof sessionLauncher.listModels>> = [];
+  return {
+    creating,
+    prompt,
+    mode,
+    notice,
+    overlap: hasTodoAttachmentOverlap(db, id),
+    selectedBackendId,
+    backendOptions,
+    activeBackendOption,
+    effectiveBackendOption,
+    backendError,
+    source,
+    sourceLabels,
+    defaults,
+    model,
+    models: [],
+    modelChoices: [],
+    modelLabels: {},
+  };
+}
+
+type LoadNewSessionModelsProps = {
+  params: TodoCommandAdapterParams;
+  state: NewSessionFormState;
+};
+
+async function loadNewSessionModels({
+  params,
+  state,
+}: LoadNewSessionModelsProps): Promise<void> {
+  if (state.overlap) {
+    return;
+  }
 
   try {
-    if (hasTodoAttachmentOverlap(db, id)) {
-      throw new Error(attachmentOverlapMessage);
+    state.models =
+      (await params.sessionLauncher?.listModels({
+        backend: state.effectiveBackendOption.backend,
+        acpProviderId: state.effectiveBackendOption.acpProviderId,
+        modelSourceId: state.effectiveBackendOption.supportsModelSource
+          ? state.source
+          : null,
+      })) ?? [];
+  } catch (error) {
+    state.notice ??= error instanceof Error ? error.message : String(error);
+  }
+
+  state.modelChoices = state.models.map((item) => item.id);
+
+  state.modelLabels = Object.fromEntries(
+    state.models.map(({ id: modelId, label }) => [modelId, label]),
+  );
+
+  if (state.model && !state.modelChoices.includes(state.model)) {
+    state.modelChoices.unshift(state.model);
+    state.modelLabels[state.model] = state.model;
+  }
+}
+
+type CreateNewSessionAssignmentProps = {
+  params: TodoCommandAdapterParams;
+  id: number;
+  state: NewSessionFormState;
+};
+
+async function createNewSessionAssignment({
+  params,
+  id,
+  state,
+}: CreateNewSessionAssignmentProps): Promise<void> {
+  const { db, sessionLauncher } = params;
+
+  if (params.source !== 'web' || !sessionLauncher) {
+    throw new Error(
+      'New session assignment is available in the interactive web UI.',
+    );
+  }
+
+  if (state.overlap) {
+    throw new Error(attachmentOverlapMessage);
+  }
+
+  const fields = launchFieldsSchema.safeParse(params.jsonPayload);
+
+  if (state.backendError) {
+    throw new Error(state.backendError);
+  }
+
+  const submittedModel = fields.success
+    ? fields.data.options.model?.trim() || null
+    : null;
+
+  const requiresModel = state.effectiveBackendOption.backend !== 'acp';
+
+  if (!fields.success || !state.mode || (requiresModel && !submittedModel)) {
+    throw new Error(
+      requiresModel
+        ? 'Choose a model and mode and enter a prompt (up to 32,000 characters).'
+        : 'Choose a mode and enter a prompt (up to 32,000 characters).',
+    );
+  }
+
+  const mode = state.mode;
+
+  if (pendingAssignments.has(id)) {
+    throw new Error('A session is already being assigned to this Todo.');
+  }
+
+  pendingAssignments.add(id);
+
+  try {
+    const todo = getTodo(db, id);
+
+    if (!todo) {
+      throw new Error(`Todo #${id} no longer exists.`);
     }
 
-    if (creating) {
-      const fields = launchFieldsSchema.safeParse(params.jsonPayload);
-
-      if (backendError) {
-        throw new Error(backendError);
-      }
-
-      if (!fields.success || !mode) {
-        throw new Error(
-          'Choose a model and mode and enter a prompt (up to 32,000 characters).',
-        );
-      }
-
-      if (pendingAssignments.has(id)) {
-        throw new Error('A session is already being assigned to this Todo.');
-      }
-
-      pendingAssignments.add(id);
-
-      try {
-        const todo = getTodo(db, id);
-
-        if (!todo) {
+    await sessionLauncher.launch({
+      backend: state.effectiveBackendOption.backend,
+      acpProviderId: state.effectiveBackendOption.acpProviderId,
+      modelSourceId: state.effectiveBackendOption.supportsModelSource
+        ? state.source
+        : null,
+      modelId: submittedModel,
+      prompt: buildAttachmentPrompt({
+        id: todo.id,
+        title: todo.todo,
+        description: todo.description,
+        mode,
+        prompt: fields.data.options.prompt,
+      }),
+      bindSession: (sessionId) => {
+        if (!getTodo(db, id)) {
           throw new Error(`Todo #${id} no longer exists.`);
         }
 
-        await sessionLauncher.launch({
-          backend,
-          modelSourceId: source,
-          modelId: fields.data.options.model,
-          prompt: buildNewSessionPrompt({
-            id: todo.id,
-            title: todo.todo,
-            description: todo.description,
-            mode,
-            prompt: fields.data.options.prompt,
-          }),
-          bindSession: (sessionId) => {
-            if (!getTodo(db, id)) {
-              throw new Error(`Todo #${id} no longer exists.`);
-            }
+        saveTodoAttachment(db, { todoId: id, sessionId, mode });
+        publishTodoAttachmentScopeChange();
+      },
+    });
+  } finally {
+    pendingAssignments.delete(id);
+  }
+}
 
-            saveTodoAttachment(db, { todoId: id, sessionId, mode });
-            publishTodoAttachmentScopeChange();
+type BuildNewSessionFormNodesProps = {
+  params: TodoCommandAdapterParams;
+  id: number;
+  state: NewSessionFormState;
+  notice: string | null;
+  actionOptions: Record<string, unknown>;
+};
+
+function buildNewSessionFormNodes({
+  params,
+  id,
+  state,
+  notice,
+  actionOptions,
+}: BuildNewSessionFormNodesProps): WebNode[] {
+  const isAcp = state.effectiveBackendOption.backend === 'acp';
+
+  if (!isAcp && !state.models.length && state.backendOptions.length <= 1) {
+    return notice ? [] : [text('No models are available in this workspace.')];
+  }
+
+  const action: WebAction = {
+    type: 'command',
+    command: params.alias,
+    subcommand: 'assignment',
+    arguments: { id },
+    options: actionOptions,
+    recordInTimeline: false,
+  };
+
+  const backendChoices: Record<string, string> = {
+    default: `current (${state.activeBackendOption.label})`,
+  };
+
+  for (const option of state.backendOptions) {
+    backendChoices[option.id] = option.label;
+  }
+
+  const refreshOptionsBase: Record<string, unknown> = {
+    ...actionOptions,
+    ...(state.mode ? { mode: state.mode } : {}),
+  };
+
+  const backendRefreshAction: WebAction = {
+    type: 'command',
+    command: params.alias,
+    subcommand: 'assignment',
+    arguments: { id },
+    options: refreshOptionsBase,
+    recordInTimeline: false,
+  };
+
+  const sourceRefreshAction: WebAction = {
+    type: 'command',
+    command: params.alias,
+    subcommand: 'assignment',
+    arguments: { id },
+    options: {
+      ...refreshOptionsBase,
+      backend: state.selectedBackendId ?? 'default',
+    },
+    recordInTimeline: false,
+  };
+
+  const formOptionFieldNames = state.effectiveBackendOption.supportsModelSource
+    ? ['backend', 'model_source', 'model', 'mode', 'prompt']
+    : ['backend', 'model', 'mode', 'prompt'];
+
+  const modelPlaceholder = isAcp
+    ? 'Profile default model (optional)'
+    : state.defaults.effectiveModel;
+
+  return [
+    {
+      type: 'element' as const,
+      tag: 'form' as const,
+      props: {
+        className: 'web-form web-form--stacked',
+        action,
+        formOptionFieldNames,
+      },
+      children: [
+        refreshSelect({
+          name: 'backend',
+          value: state.selectedBackendId ?? 'default',
+          choices: backendChoices,
+          action: backendRefreshAction,
+          formOptionFieldNames: ['backend'],
+        }),
+        ...(state.effectiveBackendOption.supportsModelSource
+          ? [
+              refreshSelect({
+                name: 'model_source',
+                value: state.source,
+                choices: state.sourceLabels,
+                action: sourceRefreshAction,
+                formOptionFieldNames: ['model_source'],
+              }),
+            ]
+          : []),
+        {
+          type: 'element' as const,
+          tag: 'textField' as const,
+          props: {
+            formFieldName: 'model',
+            ariaLabel: 'Model',
+            inputPlaceholder: modelPlaceholder,
+            value: state.model,
+            choices: state.modelChoices,
+            choiceLabels: state.modelLabels,
           },
-        });
-      } finally {
-        pendingAssignments.delete(id);
-      }
+        },
+        select({
+          name: 'mode',
+          value: state.mode ?? 'allow_status_updates',
+          choices: modeLabels,
+        }),
+        {
+          type: 'element' as const,
+          tag: 'textArea' as const,
+          props: {
+            formFieldName: 'prompt',
+            ariaLabel: 'Initial prompt',
+            inputPlaceholder: 'Initial prompt',
+            value: state.prompt,
+          },
+        },
+        {
+          type: 'element' as const,
+          tag: 'button' as const,
+          props: {
+            label: 'Create and start session',
+            htmlType: 'submit' as const,
+          },
+        },
+      ],
+    },
+  ];
+}
+
+async function newAssignment({
+  params,
+  id,
+  title,
+}: NewAssignmentProps): Promise<string | WebNodeRoot> {
+  const { alias, parsed } = params;
+
+  if (params.source !== 'web' || !params.sessionLauncher) {
+    return 'New session assignment is available in the interactive web UI.';
+  }
+
+  const state = await resolveNewSessionFormState({ params, id });
+  let notice: string | null = state.notice;
+
+  const back: WebAction = {
+    type: 'command',
+    command: alias,
+    subcommand: 'assignment',
+    arguments: { id },
+    options: {},
+    recordInTimeline: false,
+  };
+
+  if (state.overlap) {
+    notice = attachmentOverlapMessage;
+  }
+
+  if (state.creating && !state.overlap) {
+    try {
+      await createNewSessionAssignment({ params, id, state });
 
       return adaptAssignmentCommand({
         ...params,
         parsed: { ...parsed, options: {} },
       });
-    }
-  } catch (error) {
-    notice = error instanceof Error ? error.message : String(error);
-  }
-
-  if (!hasTodoAttachmentOverlap(db, id)) {
-    try {
-      models = await sessionLauncher.listModels({
-        backend: effectiveBackend,
-        modelSourceId: source,
-      });
     } catch (error) {
-      notice ??= error instanceof Error ? error.message : String(error);
+      notice = error instanceof Error ? error.message : String(error);
     }
   }
 
-  const modelChoices = models.map((item) => item.id);
-
-  const modelLabels = Object.fromEntries(
-    models.map(({ id: modelId, label }) => [modelId, label]),
-  );
-
-  if (model && !modelChoices.includes(model)) {
-    modelChoices.unshift(model);
-    modelLabels[model] = model;
-  }
+  await loadNewSessionModels({ params, state });
+  notice ??= state.notice;
 
   return {
     kind: 'ui',
@@ -336,77 +677,13 @@ async function newAssignment({
       children: [
         text(`Assign a new session · #${id} ${title}`),
         ...(notice ? [text(notice)] : []),
-        ...(models.length
-          ? [
-              {
-                type: 'element' as const,
-                tag: 'form' as const,
-                props: {
-                  className: 'web-form web-form--stacked',
-                  action: { ...back, options: { new_session: true } },
-                  formOptionFieldNames: [
-                    'backend',
-                    'model_source',
-                    'model',
-                    'mode',
-                    'prompt',
-                  ],
-                },
-                children: [
-                  select({
-                    name: 'backend',
-                    value: backend ?? 'default',
-                    choices: {
-                      default: `current (${defaults.backend})`,
-                      opencode: 'opencode',
-                    },
-                  }),
-                  select({
-                    name: 'model_source',
-                    value: source,
-                    choices: sourceLabels,
-                  }),
-                  {
-                    type: 'element' as const,
-                    tag: 'textField' as const,
-                    props: {
-                      formFieldName: 'model',
-                      ariaLabel: 'Model',
-                      inputPlaceholder: defaults.effectiveModel,
-                      value: model,
-                      choices: modelChoices,
-                      choiceLabels: modelLabels,
-                    },
-                  },
-                  select({
-                    name: 'mode',
-                    value: mode ?? 'allow_status_updates',
-                    choices: modeLabels,
-                  }),
-                  {
-                    type: 'element' as const,
-                    tag: 'textArea' as const,
-                    props: {
-                      formFieldName: 'prompt',
-                      ariaLabel: 'Initial prompt',
-                      inputPlaceholder: 'Initial prompt',
-                      value: prompt,
-                    },
-                  },
-                  {
-                    type: 'element' as const,
-                    tag: 'button' as const,
-                    props: {
-                      label: 'Create and start session',
-                      htmlType: 'submit' as const,
-                    },
-                  },
-                ],
-              },
-            ]
-          : notice
-            ? []
-            : [text('No models are available in this workspace.')]),
+        ...buildNewSessionFormNodes({
+          params,
+          id,
+          state,
+          notice,
+          actionOptions: { new_session: true },
+        }),
         {
           type: 'element',
           tag: 'button',
@@ -417,79 +694,102 @@ async function newAssignment({
   };
 }
 
-export async function adaptAssignmentCommand(
-  params: TodoCommandAdapterParams,
-): Promise<string | WebNodeRoot> {
-  const id = params.parsed.arguments.id;
-  const { db, sessions } = params;
+type AssignCurrentSessionProps = {
+  params: TodoCommandAdapterParams;
+  id: number;
+  todo: NonNullable<ReturnType<typeof getTodo>>;
+  prompt: string;
+  mode: AttachmentMode | undefined;
+};
 
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
-    return 'A valid Todo ID is required.';
+async function assignCurrentSession({
+  params,
+  id,
+  todo,
+  prompt,
+  mode,
+}: AssignCurrentSessionProps): Promise<string> {
+  const { db, sessionLauncher, sessions } = params;
+
+  if (params.source !== 'web' || !sessionLauncher?.promptExistingSession) {
+    throw new Error(
+      'Assigning the current session is available in the interactive web UI.',
+    );
   }
 
-  const todo = getTodo(db, id);
+  const sessionId = params.sessionId;
 
-  if (!todo) {
-    return `Todo #${id} does not exist.`;
+  if (!sessionId || !sessions?.find(sessionId)) {
+    throw new Error('The current session is unavailable in this workspace.');
   }
 
-  if (!sessions) {
-    return 'The AppWeaver session directory is unavailable.';
+  if (!prompt.trim() || prompt.length > 32_000) {
+    throw new Error('Enter a prompt (up to 32,000 characters).');
   }
 
-  if (params.parsed.options.new_session === true) {
-    return newAssignment({ params, id, title: todo.todo });
+  if (!mode) {
+    throw new Error('Choose an attachment mode.');
   }
 
-  const { session, mode, detach } = params.parsed.options;
-  let notice: string | null = null;
+  if (pendingAssignments.has(id)) {
+    throw new Error('A session is already being assigned to this Todo.');
+  }
+
+  pendingAssignments.add(id);
 
   try {
-    if (detach === true) {
-      const attachment = getTodoAttachment(db, id);
+    saveTodoAttachment(db, { todoId: id, sessionId, mode });
+    publishTodoAttachmentScopeChange();
 
-      if (
-        !attachment ||
-        attachment.sessionId !== session ||
-        !detachTodoSession(db, attachment)
-      ) {
-        throw new Error(
-          'The specified session is no longer attached to this Todo.',
-        );
-      }
-
-      notice = 'Session detached.';
-      publishTodoAttachmentScopeChange();
-    } else if (session !== undefined || mode !== undefined) {
-      if (typeof session !== 'string' || !sessions.find(session)) {
-        throw new Error('Choose an AppWeaver session in the active workspace.');
-      }
-
-      const selectedMode = attachmentModes.find((value) => value === mode);
-
-      if (!selectedMode) {
-        throw new Error('Choose an attachment mode.');
-      }
-
-      const wasAttached = getTodoAttachment(db, id) !== null;
-
-      saveTodoAttachment(db, {
-        todoId: id,
-        sessionId: session,
-        mode: selectedMode,
+    try {
+      await sessionLauncher.promptExistingSession({
+        sessionId,
+        prompt: buildAttachmentPrompt({
+          id: todo.id,
+          title: todo.todo,
+          description: todo.description,
+          mode,
+          prompt,
+        }),
       });
-
-      notice = 'Session attachment saved.';
-
-      if (!wasAttached) {
-        publishTodoAttachmentScopeChange();
-      }
+    } catch (error) {
+      return `Session attached, but the prompt could not be sent: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
     }
-  } catch (error) {
-    notice = error instanceof Error ? error.message : String(error);
-  }
 
-  const attachment = getTodoAttachment(db, id);
+    return 'Session attached and prompt sent.';
+  } finally {
+    pendingAssignments.delete(id);
+  }
+}
+
+type RenderAssignmentModalProps = {
+  params: TodoCommandAdapterParams;
+  sessions: NonNullable<TodoCommandAdapterParams['sessions']>;
+  id: number;
+  todo: NonNullable<ReturnType<typeof getTodo>>;
+  attachment: TodoAttachment | null;
+  notice: string | null;
+  activeTabId: string;
+  currentPrompt: string;
+  currentMode: AttachmentMode | undefined;
+  newSessionState: NewSessionFormState | null;
+};
+
+async function renderAssignmentModal({
+  params,
+  sessions,
+  id,
+  todo,
+  attachment,
+  notice,
+  activeTabId,
+  currentPrompt,
+  currentMode,
+  newSessionState,
+}: RenderAssignmentModalProps): Promise<WebNodeRoot> {
+  const { db } = params;
 
   const attachedSession = attachment
     ? sessions.find(attachment.sessionId)
@@ -506,18 +806,6 @@ export async function adaptAssignmentCommand(
         (candidate) => candidate.todoId !== id,
       )
     : [];
-
-  if (params.source !== 'web') {
-    const siblingLines = siblingAttachments.map((sibling) => {
-      const siblingTodo = getTodo(db, sibling.todoId);
-
-      return `Also attached to this session: #${sibling.todoId} ${siblingTodo?.todo ?? ''} · ${modeLabels[sibling.mode]}`;
-    });
-
-    return [notice, `#${id} ${todo.todo}`, description, ...siblingLines]
-      .filter(Boolean)
-      .join('\n');
-  }
 
   const action: WebAction = {
     type: 'command',
@@ -604,18 +892,7 @@ export async function adaptAssignmentCommand(
           },
         },
       ]
-    : params.sessionLauncher
-      ? [
-          {
-            type: 'element',
-            tag: 'button',
-            props: {
-              label: 'Assign a new session',
-              action: { ...action, options: { new_session: true } },
-            },
-          },
-        ]
-      : [];
+    : [];
 
   const siblingNodes: WebNode[] = [];
 
@@ -693,6 +970,113 @@ export async function adaptAssignmentCommand(
     }
   }
 
+  let tabsNode: WebNode | null = null;
+
+  if (!attachment) {
+    const panels: WebNode[] = [];
+    const panelIds: string[] = [];
+
+    const currentSession = params.sessionId
+      ? sessions.find(params.sessionId)
+      : null;
+
+    if (params.sessionLauncher?.promptExistingSession && currentSession) {
+      panelIds.push('current-session');
+
+      panels.push({
+        type: 'element',
+        tag: 'tabPanel',
+        props: { id: 'current-session', label: 'This session' },
+        children: [
+          ...(currentSession.title
+            ? [text(`Current session: ${currentSession.title}`)]
+            : []),
+          {
+            type: 'element' as const,
+            tag: 'form' as const,
+            props: {
+              className: 'web-form web-form--stacked',
+              action: { ...action, options: { current_session: true } },
+              formOptionFieldNames: ['mode', 'prompt'],
+            },
+            children: [
+              select({
+                name: 'mode',
+                value: currentMode ?? 'allow_status_updates',
+                choices: modeLabels,
+              }),
+              {
+                type: 'element' as const,
+                tag: 'textArea' as const,
+                props: {
+                  formFieldName: 'prompt',
+                  ariaLabel: 'Prompt',
+                  inputPlaceholder: 'Prompt',
+                  value: currentPrompt,
+                },
+              },
+              {
+                type: 'element' as const,
+                tag: 'button' as const,
+                props: {
+                  label: 'Attach and send prompt',
+                  htmlType: 'submit' as const,
+                },
+              },
+            ],
+          },
+        ],
+      });
+    }
+
+    if (params.sessionLauncher) {
+      const state =
+        newSessionState ?? (await loadNewSessionPanelState({ params, id }));
+
+      panelIds.push('new-session');
+
+      panels.push({
+        type: 'element',
+        tag: 'tabPanel',
+        props: { id: 'new-session', label: 'New session' },
+        children: state.overlap
+          ? [text(attachmentOverlapMessage)]
+          : [
+              ...(state.notice ? [text(state.notice)] : []),
+              ...buildNewSessionFormNodes({
+                params,
+                id,
+                state,
+                notice: state.notice,
+                actionOptions: { new_session: true, tabbed: true },
+              }),
+            ],
+      });
+    }
+
+    panelIds.push('other-session');
+
+    panels.push({
+      type: 'element',
+      tag: 'tabPanel',
+      props: { id: 'other-session', label: 'Other session…' },
+      children: recentSessions.length
+        ? [form]
+        : [text('No sessions in this workspace.')],
+    });
+
+    tabsNode = {
+      type: 'element',
+      tag: 'tabs',
+      props: {
+        defaultActiveTabId: panelIds.includes(activeTabId)
+          ? activeTabId
+          : panelIds[0],
+      },
+      children: panels,
+    };
+  }
+
   return {
     kind: 'ui',
     version: 1,
@@ -713,22 +1097,204 @@ export async function adaptAssignmentCommand(
         ...(attachment && !attachedSession
           ? [text('The attached session is not available in this workspace.')]
           : []),
-        ...(attachedSession || recentSessions.length ? [form] : []),
-        ...(!attachment && !recentSessions.length
-          ? [text('No sessions in this workspace.')]
-          : []),
-        ...(controls.length
+        ...(attachment
           ? [
-              {
-                type: 'element' as const,
-                tag: 'row' as const,
-                props: { gap: 'sm' as const },
-                children: controls,
-              },
+              ...(attachedSession || recentSessions.length ? [form] : []),
+              ...(controls.length
+                ? [
+                    {
+                      type: 'element' as const,
+                      tag: 'row' as const,
+                      props: { gap: 'sm' as const },
+                      children: controls,
+                    },
+                  ]
+                : []),
+              ...siblingNodes,
             ]
-          : []),
-        ...siblingNodes,
+          : tabsNode
+            ? [tabsNode]
+            : []),
       ],
     },
   };
+}
+
+async function loadNewSessionPanelState({
+  params,
+  id,
+}: ResolveNewSessionFormStateProps): Promise<NewSessionFormState> {
+  const state = await resolveNewSessionFormState({ params, id });
+
+  await loadNewSessionModels({ params, state });
+
+  return state;
+}
+
+export async function adaptAssignmentCommand(
+  params: TodoCommandAdapterParams,
+): Promise<string | WebNodeRoot> {
+  const id = params.parsed.arguments.id;
+  const { db, sessions } = params;
+
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
+    return 'A valid Todo ID is required.';
+  }
+
+  const todo = getTodo(db, id);
+
+  if (!todo) {
+    return `Todo #${id} does not exist.`;
+  }
+
+  if (!sessions) {
+    return 'The AppWeaver session directory is unavailable.';
+  }
+
+  if (
+    params.parsed.options.new_session === true &&
+    params.parsed.options.tabbed !== true
+  ) {
+    return newAssignment({ params, id, title: todo.todo });
+  }
+
+  const { session, mode, detach } = params.parsed.options;
+  let notice: string | null = null;
+  let activeTabId = 'current-session';
+  let currentPrompt = '';
+  let currentMode: AttachmentMode | undefined;
+  let newSessionState: NewSessionFormState | null = null;
+
+  try {
+    if (detach === true) {
+      const attachment = getTodoAttachment(db, id);
+
+      if (
+        !attachment ||
+        attachment.sessionId !== session ||
+        !detachTodoSession(db, attachment)
+      ) {
+        throw new Error(
+          'The specified session is no longer attached to this Todo.',
+        );
+      }
+
+      notice = 'Session detached.';
+      publishTodoAttachmentScopeChange();
+    } else if (params.parsed.options.current_session === true) {
+      const submittedOptions = z
+        .object({ options: z.record(z.string(), z.unknown()) })
+        .safeParse(params.jsonPayload);
+
+      const submitted = submittedOptions.success
+        ? submittedOptions.data.options
+        : {};
+
+      currentPrompt =
+        typeof submitted.prompt === 'string' ? submitted.prompt : '';
+
+      currentMode =
+        attachmentModes.find((value) => value === mode) ??
+        attachmentModes.find((value) => value === submitted.mode);
+
+      activeTabId = 'current-session';
+
+      notice = await assignCurrentSession({
+        params,
+        id,
+        todo,
+        prompt: currentPrompt,
+        mode: currentMode,
+      });
+    } else if (params.parsed.options.new_session === true) {
+      activeTabId = 'new-session';
+      newSessionState = await resolveNewSessionFormState({ params, id });
+
+      if (newSessionState.creating) {
+        try {
+          await createNewSessionAssignment({
+            params,
+            id,
+            state: newSessionState,
+          });
+
+          notice = 'Session attachment saved.';
+        } catch (error) {
+          await loadNewSessionModels({ params, state: newSessionState });
+          throw error;
+        }
+      } else {
+        await loadNewSessionModels({ params, state: newSessionState });
+      }
+    } else if (session !== undefined || mode !== undefined) {
+      if (typeof session !== 'string' || !sessions.find(session)) {
+        throw new Error('Choose an AppWeaver session in the active workspace.');
+      }
+
+      const selectedMode = attachmentModes.find((value) => value === mode);
+
+      if (!selectedMode) {
+        throw new Error('Choose an attachment mode.');
+      }
+
+      const wasAttached = getTodoAttachment(db, id) !== null;
+
+      saveTodoAttachment(db, {
+        todoId: id,
+        sessionId: session,
+        mode: selectedMode,
+      });
+
+      notice = 'Session attachment saved.';
+
+      if (!wasAttached) {
+        publishTodoAttachmentScopeChange();
+      }
+    }
+  } catch (error) {
+    notice = error instanceof Error ? error.message : String(error);
+  }
+
+  const attachment = getTodoAttachment(db, id);
+
+  const attachedSession = attachment
+    ? sessions.find(attachment.sessionId)
+    : null;
+
+  const description = attachment
+    ? `${attachedSession?.title ?? attachment.sessionId} · ${modeLabels[attachment.mode]}`
+    : 'No session attached.';
+
+  // A session may be attached to several disjoint (e.g. sibling) items,
+  // each with its own mode; surface the others next to this item's controls.
+  const siblingAttachments = attachment
+    ? getTodoAttachmentsBySession(db, attachment.sessionId).filter(
+        (candidate) => candidate.todoId !== id,
+      )
+    : [];
+
+  if (params.source !== 'web') {
+    const siblingLines = siblingAttachments.map((sibling) => {
+      const siblingTodo = getTodo(db, sibling.todoId);
+
+      return `Also attached to this session: #${sibling.todoId} ${siblingTodo?.todo ?? ''} · ${modeLabels[sibling.mode]}`;
+    });
+
+    return [notice, `#${id} ${todo.todo}`, description, ...siblingLines]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  return renderAssignmentModal({
+    params,
+    sessions,
+    id,
+    todo,
+    attachment,
+    notice,
+    activeTabId,
+    currentPrompt,
+    currentMode,
+    newSessionState,
+  });
 }

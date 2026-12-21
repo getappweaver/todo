@@ -69,15 +69,17 @@ and detach controls. The session picker shows up to
 100 recent sessions in the active workspace. For an older session, use
 `/todo assignment <id> --session <session_id> --mode <mode>`.
 
-Use **Assign a new session** to choose backend, model source, model, attachment
-mode, and initial prompt. Backend and model source are selects; the model is a
-text field with autocomplete suggestions from the selected source. **Create and
-start session** saves the attachment before the first prompt starts; your prompt
-is sent as the task under generated attachment instructions (Todo ID/title/
-description, mode rules, and a direction to use the todo skill). The selected
-backend, source, and model apply to that first prompt without changing the
-current chat's model selection. Use **Open session** to see the new session's
-conversation.
+Use **Assign a new session** to choose backend (OpenCode or any installed ACP
+profile), model source (for OpenCode), model, attachment mode, and initial
+prompt. Changing backend or model source refreshes the available model
+suggestions; for ACP profiles, model selection is optional (leaving it blank
+uses the profile's default model, and selecting one applies it before the first
+prompt). **Create and start session** saves the attachment before the first
+prompt starts; your prompt is sent as the task under generated attachment
+instructions (Todo ID/title/description, mode rules, and a direction to use the
+todo skill). The selected backend, source, and model apply to that first prompt
+without changing the current chat's model selection. Use **Open session** to see
+the new session's conversation.
 
 A 🔗 beside a Todo title marks a direct attachment and opens the same dialog.
 Descendants in the attached subtree do not get their own icon.

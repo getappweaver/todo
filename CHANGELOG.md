@@ -4,9 +4,13 @@ All notable changes for each version are listed under the corresponding `v*.*.*`
 Tags and this file are updated by the post-commit hook when you commit with `--patch`, `--minor`, or `--major` (see CONTRIBUTING.md).
 You can also run `bun run release:changelog` to rewrite this file from tags.
 
+## [v7.6.0] - 2026-12-21
+
+- feat: add tabbed Todo session assignment and ACP options (cc3a539)
+
 ## [v7.5.0] - 2026-12-21
 
-- feat: prioritize Todo branches in place (84e0d72)
+- feat: prioritize Todo branches in place (9bbe920)
 
 ## [v7.4.1] - 2026-12-19
 
