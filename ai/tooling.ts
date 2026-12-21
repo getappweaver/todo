@@ -195,6 +195,8 @@ function isStatusOnlyUpdate(input: Record<string, unknown>): boolean {
  * - allow_status_updates: status-only updates inside the subtree.
  * - keep_working: create (under a subtree parent), update, and delete
  *   inside the subtree.
+ * - review_completion_and_deletion: create in the subtree and edit descendants,
+ *   but require review for Done, deletes, and changes to the attached item.
  */
 export function resolveDirectApply(
   props: ResolveDirectApplyProps,
@@ -221,7 +223,8 @@ export function resolveDirectApply(
     return (
       attachments.find(
         (attachment) =>
-          attachment.mode === 'keep_working' &&
+          (attachment.mode === 'keep_working' ||
+            attachment.mode === 'review_completion_and_deletion') &&
           isTodoInAttachmentSubtree(db, attachment, parentId),
       ) ?? null
     );
@@ -239,6 +242,14 @@ export function resolveDirectApply(
 
   if (call.type === 'update') {
     if (attachment.mode === 'keep_working') {
+      return attachment;
+    }
+
+    if (
+      attachment.mode === 'review_completion_and_deletion' &&
+      targetId !== attachment.todoId &&
+      call.input.status !== 'done'
+    ) {
       return attachment;
     }
 
@@ -313,7 +324,7 @@ export function agentInstructions(alias: string, prefix: string): string {
   return `## Todo (${alias} tools)
 
 When creating todos:
-- One \`create\` call creates exactly one draft (which may contain a full todo tree).
+- One \`create\` call creates a full todo tree directly when the attachment permits it, or creates one draft for that tree.
 - For parent/child todos, put the entire tree in \`input.children\` inside the same \`create\` call.
 - Do NOT create the parent first and then create children separately using \`parent_id\`.
 - Each node uses the same shape inside \`children\`:
@@ -324,6 +335,7 @@ The user reviews drafts from the notification inbox. If a notification cannot be
 Attachment modes:
 - When this session is attached to one or more Todos (each with its own mode), include your AppWeaver session ID from the runtime context as a top-level \`"sessionId"\` field in mutating tool JSON: \`{"sessionId":"ses_...","input":{...},"original_prompt":"..."}\`.
 - Status-only updates inside an \`allow_status_updates\` attachment's subtree and create/update/delete inside a \`keep_working\` attachment's subtree may then be applied directly under that attachment's mode; the output says so and there is no draft to accept. Relay it verbatim.
+- Under \`review_completion_and_deletion\`, create subtasks directly under the attached item or its descendants and update descendants directly unless marking them Done. Completion, deletion, and changes to the attached item require drafts. Draft calls return immediately: continue unrelated work, but don't assume the draft was approved.
 - Everything else (outside every attached subtree, mixed-field updates under \`allow_status_updates\`, unattached sessions, \`wait_for_review\`) still creates a draft for the user to review.
 
 List policy:

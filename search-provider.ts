@@ -4,8 +4,10 @@ import { z } from 'zod';
 import { ResourceViewV1 } from '@src/capabilities/resource-view.v1';
 import { SearchV1 } from '@src/capabilities/search.v1';
 import { defineCapabilityProvider } from '@src/capabilities/types';
+import type { PluginSessionDirectory } from '@src/core/plugin';
 import type { WebNodeRoot } from '@src/web/ui-schema';
 
+import { renderTodoAttentionResource } from './attention';
 import { renderDraftResource } from './commands/drafts/review-web';
 import { isActiveListTodo } from './commands/list/db';
 import { handleListCommand } from './commands/list/handler';
@@ -20,6 +22,7 @@ type ProviderProps = {
   getDb: () => Database;
   alias: string;
   pluginName: string;
+  getSessions: () => PluginSessionDirectory | undefined;
 };
 
 const CursorSchema = z.object({
@@ -49,6 +52,7 @@ export function todoSearchProviders({
   getDb,
   alias,
   pluginName,
+  getSessions,
 }: ProviderProps) {
   const resourceProviderId = `${pluginName}/resource-view/v1`;
 
@@ -152,6 +156,17 @@ export function todoSearchProviders({
             : NaN;
 
           const db = getDb();
+
+          if (input.resourceType === 'attention' && Number.isSafeInteger(id)) {
+            return {
+              status: 'found' as const,
+              view: renderTodoAttentionResource({
+                db,
+                id,
+                sessions: getSessions(),
+              }),
+            };
+          }
 
           const todo =
             input.resourceType === 'todo' && Number.isSafeInteger(id)

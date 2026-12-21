@@ -99,6 +99,7 @@ export const TodoPlugin: BotPlugin = {
   capabilityProviders: todoSearchProviders({
     alias,
     pluginName: todoPkg.name,
+    getSessions: () => TodoPluginContext?.sessions,
     getDb: () => {
       if (!TodoPluginDb) {
         throw new Error('Todos not initialized.');

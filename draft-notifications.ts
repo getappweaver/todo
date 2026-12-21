@@ -117,6 +117,23 @@ export function readTodoDraftNotice(
     .get(target);
 }
 
+export function listTodoDraftActions(
+  db: Database,
+  target: number,
+): Array<{ label: string; action: WebAction }> {
+  return db
+    .query<DraftNotice, [number]>(
+      `SELECT n.* FROM todo_draft_notices n
+    JOIN todo_drafts d ON d.id = n.id AND d.session_id = n.sessionId
+    WHERE n.target = ? ORDER BY d.created_at DESC, d.id DESC`,
+    )
+    .all(target)
+    .map((notice) => ({
+      label: `Review draft #${notice.id}`,
+      action: todoDraftAction(notice),
+    }));
+}
+
 export function readTodoDraftAction(
   db: Database,
   target: number,
@@ -127,6 +144,10 @@ export function readTodoDraftAction(
     return null;
   }
 
+  return todoDraftAction(notice);
+}
+
+function todoDraftAction(notice: DraftNotice): WebAction {
   return {
     type: 'capability',
     operation: ResourceViewV1.operations.open.id,

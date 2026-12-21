@@ -24,6 +24,7 @@ const modeLabels: Record<AttachmentMode, string> = {
   wait_for_review: 'Wait for review',
   keep_working: 'Keep working',
   allow_status_updates: 'Allow status updates (recommended)',
+  review_completion_and_deletion: 'Review completion and deletion',
 };
 
 const pendingAssignments = new Set<number>();
@@ -199,11 +200,13 @@ function buildAttachmentPrompt({
   lines.push(
     '',
     'Use the todo skill for all todo operations. When you start work, set this item to in_progress; set it to done only when the task is complete.',
+    'If you need the user to make a decision or review your work before you can proceed, use the agent question tool. Briefly explain what to review, give useful choices when applicable, and say what depends on the answer. Wait for the answer before taking a dependent action, then use it to decide how to continue. If the question tool is unavailable, ask in chat and wait. A question does not replace any Todo draft approval required by the attachment mode.',
     '',
     'Mode rules:',
     '- wait_for_review: propose every change as a draft and wait for user approval.',
     '- keep_working: apply todo changes directly inside this item’s subtree (creates need a parent inside it); changes outside still go through drafts.',
     '- allow_status_updates: change status directly on this item and its approved descendants; everything else still goes through drafts.',
+    '- review_completion_and_deletion: add subtasks anywhere inside this branch and edit descendants directly except when marking them Done. Deletion, marking Done, and changes to this attached item require drafts. Continue unrelated work after proposing a draft; wait before taking actions that depend on its approval.',
     '',
     'You cannot detach, change the mode, move items (delete+create only, via draft), or start new sessions — those are user-only.',
     '',

@@ -4,6 +4,7 @@ export const attachmentModes = [
   'wait_for_review',
   'keep_working',
   'allow_status_updates',
+  'review_completion_and_deletion',
 ] as const;
 
 export type AttachmentMode = (typeof attachmentModes)[number];
@@ -29,12 +30,35 @@ function ancestors(parent: string): string {
 }
 
 export function createTodoAttachmentsTable(db: Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS todo_attachments (
+  const tableDefinition = `(
       todo_id INTEGER PRIMARY KEY REFERENCES todos(id) ON DELETE CASCADE,
       session_id TEXT NOT NULL,
       mode TEXT NOT NULL CHECK (mode IN ('${attachmentModes.join("', '")}'))
-    );
+    )`;
+
+  db.transaction(() => {
+    const existing = db
+      .query<{ sql: string }, []>(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'todo_attachments'",
+      )
+      .get();
+
+    if (
+      existing &&
+      !existing.sql.includes("'review_completion_and_deletion'")
+    ) {
+      db.exec(`
+        DROP TRIGGER IF EXISTS todo_move_no_attachment_overlap;
+        CREATE TABLE todo_attachments_next ${tableDefinition};
+        INSERT INTO todo_attachments_next (todo_id, session_id, mode)
+          SELECT todo_id, session_id, mode FROM todo_attachments;
+        DROP TABLE todo_attachments;
+        ALTER TABLE todo_attachments_next RENAME TO todo_attachments;
+      `);
+    }
+
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS todo_attachments ${tableDefinition};
 
     CREATE INDEX IF NOT EXISTS idx_todo_attachments_session
       ON todo_attachments(session_id);
@@ -68,6 +92,7 @@ export function createTodoAttachmentsTable(db: Database): void {
       SELECT RAISE(ABORT, '${attachmentOverlapMessage}');
     END;
   `);
+  }).immediate();
 }
 
 export function getTodoAttachment(

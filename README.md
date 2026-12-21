@@ -69,6 +69,14 @@ and detach controls. The session picker shows up to
 100 recent sessions in the active workspace. For an older session, use
 `/todo assignment <id> --session <session_id> --mode <mode>`.
 
+Choose **Review completion and deletion** (`review_completion_and_deletion`)
+to let the agent add subtasks anywhere in the attached branch and edit
+descendants directly, including changing them to Pending or In progress. Marking
+any item Done, deleting any item, or changing the attached item itself creates a
+review draft. If one request combines edits with marking an item Done, the
+whole request goes to review. The tool returns the draft ID without waiting;
+unrelated work can continue while you review it.
+
 Use **Assign a new session** to choose backend (OpenCode or any installed ACP
 profile), model source (for OpenCode), model, attachment mode, and initial
 prompt. Changing backend or model source refreshes the available model
@@ -83,6 +91,16 @@ the new session's conversation.
 
 A 🔗 beside a Todo title marks a direct attachment and opens the same dialog.
 Descendants in the attached subtree do not get their own icon.
+When an attached session asks a question, the Todo's 🔔 opens the same form as
+the [AppWeaver inbox](../../docs/NOTIFICATIONS.md). The bell counts open questions
+and pending drafts for the item. Answering a question clears its notice without
+approving any Todo draft. The initial prompt for **Assign a new session** explains
+how the agent should use the question tool to get a decision before continuing.
+
+In an attached session, click **↓** in the Todo card header to expand the
+attached item's parents, scroll to its row, and highlight it. The board keeps
+its scope and filters. If they hide the item, the board shows a hint. If the
+session has multiple attachments, each click moves to the next one.
 
 Each session can be attached to several Todos at once when their subtrees
 are disjoint (siblings qualify); the selected mode is saved per attachment.

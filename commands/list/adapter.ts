@@ -1,7 +1,9 @@
 import type { WebNodeRoot } from '@src/web/ui-schema';
 
+import { readTodoAttention } from '../../attention';
 import {
   getTodoAttachment,
+  getTodoAttachmentsBySession,
   isTodoInAttachedSubtree,
 } from '../../db/attachments';
 import { getTodo } from '../../db/todos';
@@ -72,10 +74,20 @@ export function adaptListCommand(
   // The CLI token bridge omits null. In a web invocation, an explicit null
   // means the entire list, independent of the shared CLI focus.
   const web = params.source === 'web';
+
+  const attachedTodoIds =
+    web && params.sessionId
+      ? getTodoAttachmentsBySession(params.db, params.sessionId).map(
+          ({ todoId }) => todoId,
+        )
+      : [];
+
   let listArguments: Record<string, unknown> =
     web && payload?.arguments?.rootId === null
       ? { ...params.parsed.arguments, rootId: null }
       : params.parsed.arguments;
+
+  const listOptions = params.parsed.options;
 
   const readList = () =>
     handleListCommand({
@@ -83,7 +95,7 @@ export function adaptListCommand(
       alias: params.alias,
       db: params.db,
       arguments: listArguments,
-      options: params.parsed.options,
+      options: listOptions,
     });
 
   let result = readList();
@@ -112,7 +124,7 @@ export function adaptListCommand(
       {
         alias: params.alias,
         arguments: listArguments,
-        options: params.parsed.options,
+        options: listOptions,
       },
       data,
     );
@@ -126,6 +138,7 @@ export function adaptListCommand(
       prefix: params.prefix,
       allowFragments: true,
       scopeNotice,
+      attachedTodoIds,
       readChampionScope: (parentId) => getChampionScope(params.db, parentId),
       readList: () => {
         const latest = readList();
@@ -152,6 +165,8 @@ export function adaptListCommand(
       },
       hasLiveStatus: (id) => isTodoInAttachedSubtree(params.db, id),
       readDraftAction: (id) => readTodoDraftAction(params.db, id),
+      readAttention: (id) =>
+        readTodoAttention({ db: params.db, id, sessions: params.sessions }),
       aiSettings,
       agentDefaults: params.agent.getDefaults(),
       effectiveModel: params.agent.getEffectiveModel({

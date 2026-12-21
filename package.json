@@ -1,6 +1,6 @@
 {
   "name": "appweaver-todo-plugin",
-  "version": "7.6.0",
+  "version": "7.7.0",
   "appweaver": {
     "title": "Todo app",
     "icon": "./commands/list/renderers/list.svg",
