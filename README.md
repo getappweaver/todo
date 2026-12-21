@@ -112,8 +112,8 @@ not-found message that can be dismissed.
 Status filters apply before paging; the text filter searches loaded rows.
 Move choices load when requested. Very large clipboard payloads are excluded
 from paged results: a row can still copy its own text, and the board-copy button
-is available when the full filtered board fits. The drag-to-prioritize view
-keeps the complete root order inline.
+is available when the full filtered board fits. The drag-to-prioritize views
+(root and branch) keep the complete order they reorder inline.
 
 In the regular tree, open a branch's row menu and choose **Pick a winner**.
 The branch opens in a bordered picker. Its header has one action on the left:
@@ -128,7 +128,12 @@ priority flow remains available for views such as **Show only champions**.
 
 In the unfiltered tree, use a child's row menu to **Move up** or **Move down**
 among its active siblings. The active branch winner stays pinned first and can
-only be replaced through **Pick a winner**. For bulk ordering, use the revision
+only be replaced through **Pick a winner**. For bulk ordering, open the
+branch's row menu and choose **Prioritize this branch…**: the branch opens
+in place with drag handles and **↑**/**↓** buttons on its active children
+(the winner has neither and stays first), and **Done Prioritize** returns to
+the normal list. The same mode is available from the CLI as
+`/todo list --prioritize-branch <id>`. For scripted ordering, use the revision
 from `/todo order --parent <id>` and omit the winner or include it first.
 
 ### In-place updates

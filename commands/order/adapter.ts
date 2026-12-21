@@ -95,6 +95,35 @@ export function adaptOrderCommand(
     delete listOptions.items;
     delete listOptions.parent;
 
+    const returnRootId = parseOptionalParentId(params.parsed.options.rootId);
+
+    const prioritizingBranch = parseOptionalParentId(
+      params.parsed.options.prioritizeBranch,
+    );
+
+    delete listOptions.rootId;
+
+    if (prioritizingBranch !== null) {
+      // Stay in branch-prioritize mode, restoring the scope the mode was
+      // entered from instead of narrowing to the reordered branch.
+      listOptions.prioritizeBranch = prioritizingBranch;
+
+      return adaptListCommand({
+        ...params,
+        parsed: {
+          ...params.parsed,
+          subcommand: 'list',
+          // Explicit null scope: the whole list, independent of shared focus.
+          arguments: {
+            rootId: returnRootId,
+          } as unknown as typeof params.parsed.arguments,
+          options: listOptions,
+        },
+      });
+    }
+
+    delete listOptions.prioritizeBranch;
+
     if (parentId === null) {
       listOptions.prioritize = true;
     }

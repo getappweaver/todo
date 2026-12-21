@@ -41,6 +41,10 @@ export function buildTodoListStoryCommandOutput(params: {
     prioritizing: false,
     orderRevision: '',
     activeRootIds: [],
+    prioritizingBranchId: null,
+    branchOrderRevision: '',
+    branchActiveChildIds: [],
+    branchPinnedId: null,
     items: params.items.map((item) => {
       let depth = 0;
       let parentId = item.parent_id;

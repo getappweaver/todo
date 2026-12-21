@@ -130,6 +130,11 @@ const todoListStylesheet = {
       padding: 0.25rem;
     }
 
+    .todo-tree-children:has(> .todo-branch-prioritize-tree) {
+      border: 1px solid var(--color-border);
+      padding: 0.25rem;
+    }
+
     .web-row.todo-item-row .web-text.todo-item-title {
       margin-top: 0.1rem;
     }
@@ -1706,8 +1711,26 @@ function preservedListOptionsWithoutPrioritize(
   };
 
   delete options.prioritize;
+  delete options.prioritizeBranch;
 
   return options;
+}
+
+function prioritizeBranchAction(
+  representation: ListRepresentation,
+  branchId: number,
+): WebAction {
+  return {
+    type: 'command',
+    command: representation.meta.command,
+    subcommand: 'list',
+    arguments: { ...representation.data.listInvocation.arguments },
+    options: {
+      ...preservedListOptionsWithoutPrioritize(representation),
+      prioritizeBranch: branchId,
+    },
+    recordInTimeline: false,
+  };
 }
 
 function prioritizeTodoAction(representation: ListRepresentation): WebAction {
@@ -1756,6 +1779,47 @@ function needsPrioritization(representation: ListRepresentation): boolean {
 function buildPrioritizeButton(
   representation: ListRepresentation,
 ): WebNode | null {
+  const branchId = representation.data.prioritizingBranchId;
+
+  if (branchId !== null && !representation.data.prioritizing) {
+    const branchTitle =
+      representation.data.items.find((item) => item.id === branchId)?.text ??
+      `#${branchId}`;
+
+    const pinnedId = representation.data.branchPinnedId;
+
+    return {
+      type: 'element',
+      tag: 'row',
+      props: { gap: 'sm', itemAlign: 'center' },
+      children: [
+        {
+          type: 'element',
+          tag: 'button',
+          props: {
+            label: 'Done Prioritize',
+            className: 'todo-new-root-button',
+            storyTargetId: 'todo-prioritize-branch-done',
+            action: donePrioritizeAction(representation),
+          },
+        },
+        {
+          type: 'element',
+          tag: 'text',
+          props: { tone: 'muted', size: 'sm' },
+          children: [
+            {
+              type: 'text',
+              value: `Prioritizing children of ${branchTitle} — drag or use ↑ ↓.${
+                pinnedId === null ? '' : ` Winner #${pinnedId} stays first.`
+              }`,
+            },
+          ],
+        },
+      ],
+    };
+  }
+
   if (representation.data.prioritizing) {
     return {
       type: 'element',
@@ -1890,6 +1954,52 @@ function moveSiblingAction({
   };
 }
 
+function branchMoveButtons(
+  representation: ListRepresentation,
+  item: ListItem,
+): WebNode[] {
+  const branchId = representation.data.prioritizingBranchId;
+
+  if (
+    branchId === null ||
+    item.parentId !== branchId ||
+    item.status === 'done' ||
+    item.id === representation.data.branchPinnedId
+  ) {
+    return [];
+  }
+
+  const activeIds = representation.data.branchActiveChildIds;
+  const index = activeIds.indexOf(item.id);
+  const pinnedId = representation.data.branchPinnedId;
+
+  if (index < 0) {
+    return [];
+  }
+
+  const canUp = pinnedId === null ? index > 0 : index > 1;
+  const canDown = index < activeIds.length - 1;
+
+  const moveButtons: Array<{ direction: 'up' | 'down'; label: string }> = [
+    ...(canUp ? [{ direction: 'up' as const, label: '↑' }] : []),
+    ...(canDown ? [{ direction: 'down' as const, label: '↓' }] : []),
+  ];
+
+  return moveButtons.map(({ direction, label }) => ({
+    type: 'element' as const,
+    tag: 'button' as const,
+    props: {
+      label,
+      ariaLabel: direction === 'up' ? 'Move up' : 'Move down',
+      title: direction === 'up' ? 'Move up' : 'Move down',
+      className: 'web-button--link',
+      storyTargetId: `todo-branch-move-${direction}-${item.id}`,
+      action: moveSiblingAction({ representation, item, direction }),
+    },
+    children: [],
+  }));
+}
+
 function renderTodoRowActionsMenu(
   representation: ListRepresentation,
   item: ListItem,
@@ -1930,6 +2040,16 @@ function renderTodoRowActionsMenu(
     siblingIndex >= 0 &&
     siblingIndex < activeSiblings.length - 1 &&
     !isPinnedWinner;
+
+  const canPrioritizeBranch =
+    item.status !== 'done' &&
+    representation.data.view === 'tree' &&
+    representation.data.listInvocation.options.champion !== true &&
+    !hasExplicitStatusFilter(representation) &&
+    representation.data.prioritizingBranchId !== item.id &&
+    representation.data.items.filter(
+      (child) => child.parentId === item.id && child.status !== 'done',
+    ).length >= 2;
 
   return {
     type: 'element',
@@ -1977,6 +2097,19 @@ function renderTodoRowActionsMenu(
             duelTodoAction(representation, item),
         },
       },
+      ...(canPrioritizeBranch
+        ? [
+            {
+              type: 'element' as const,
+              tag: 'menuItem' as const,
+              props: {
+                label: 'Prioritize this branch…',
+                storyTargetId: `todo-prioritize-branch-${item.id}`,
+                action: prioritizeBranchAction(representation, item.id),
+              },
+            },
+          ]
+        : []),
       {
         type: 'element',
         tag: 'menuItem',
@@ -2262,6 +2395,7 @@ function renderTodoItemRowInner(
         children: mainChildren,
       },
       renderTodoRowActionsMenu(representation, item, paged),
+      ...branchMoveButtons(representation, item),
       ...(representation.pickAction
         ? [linkButton('Pick', representation.pickAction)]
         : []),
@@ -3033,11 +3167,12 @@ function renderList({
     snapshot.data.listInvocation.options.status,
   );
 
+  const inPrioritizeMode =
+    snapshot.data.prioritizing || snapshot.data.prioritizingBranchId !== null;
+
   const representation: ListRepresentation = {
     ...snapshot,
-    ...(viewKey && !snapshot.data.prioritizing
-      ? { listRefreshKey: viewKey }
-      : {}),
+    ...(viewKey && !inPrioritizeMode ? { listRefreshKey: viewKey } : {}),
     inlinePicker:
       snapshot.data.view === 'tree' &&
       !!context.readChampionScope &&
@@ -3049,13 +3184,13 @@ function renderList({
     ...(context.readDraftAction
       ? {
           readDraftAction: context.readDraftAction,
-          ...(!snapshot.data.prioritizing && context.readItem
+          ...(!inPrioritizeMode && context.readItem
             ? { readItem: context.readItem }
             : {}),
         }
       : {}),
     ...(context.readStatus &&
-    !snapshot.data.prioritizing &&
+    !inPrioritizeMode &&
     statuses.includes('pending') &&
     statuses.includes('in_progress')
       ? {
@@ -3078,7 +3213,7 @@ function renderList({
 
   const paged =
     context.allowFragments === true &&
-    !representation.data.prioritizing &&
+    !inPrioritizeMode &&
     (representation.data.view === 'tree' ||
       forcePaging ||
       representation.data.items.length > TODO_PAGE_ROWS);
@@ -3136,6 +3271,101 @@ function renderList({
 
       const canCopyBoard =
         !paged || Buffer.byteLength(boardText) <= TODO_COPY_BYTES;
+
+      const expandedIds = new Set(
+        representation.data.items
+          .map((it) => it.parentId)
+          .filter((p): p is number => p !== null),
+      );
+
+      const branchPrioritizeId = representation.data.prioritizingBranchId;
+
+      const treeRenderSummary = (item: ListItem) =>
+        renderTreeItemSummary(representation, item, false);
+
+      const treeRenderBody = (item: ListItem) =>
+        renderTreeItemBody(representation, item, false);
+
+      const treeFocusedItemId = fragmentRead
+        ? null
+        : (context.focusedTodoId ?? null);
+
+      function renderBranchTreeChildren(
+        node: TodoTreeNode<ListItem>,
+      ): WebNode[] {
+        if (
+          branchPrioritizeId === null ||
+          node.item.id !== branchPrioritizeId
+        ) {
+          return renderTodoTreeItems({
+            nodes: node.children,
+            renderSummary: treeRenderSummary,
+            renderBody: treeRenderBody,
+            itemIdPrefix: 'todo-tree-item-',
+            itemUi: 'todo-tree-item',
+            childrenClassName: 'todo-tree-children',
+            defaultExpandedIds: expandedIds,
+            focusedItemId: treeFocusedItemId,
+            storyTargetPrefix: 'todo-tree-toggle-',
+            reorderIds: null,
+            ...(branchPrioritizeId === null
+              ? {}
+              : { renderChildren: renderBranchTreeChildren }),
+          });
+        }
+
+        const movableIds = new Set(
+          representation.data.branchActiveChildIds.filter(
+            (id) => id !== representation.data.branchPinnedId,
+          ),
+        );
+
+        const scopeRootId = representation.data.scope?.rootId ?? null;
+
+        return [
+          {
+            type: 'element' as const,
+            tag: 'tree' as const,
+            props: {
+              gap: 'xs' as const,
+              ui: 'todo-branch-prioritize-tree',
+              className: 'todo-branch-prioritize-tree',
+              reorder: {
+                field: 'items',
+                target: 'options' as const,
+                action: {
+                  type: 'command' as const,
+                  command: representation.meta.command,
+                  subcommand: 'order',
+                  arguments: {},
+                  options: {
+                    ...preservedListOptionsWithoutPrioritize(representation),
+                    parent: branchPrioritizeId,
+                    revision: representation.data.branchOrderRevision,
+                    prioritizeBranch: branchPrioritizeId,
+                    ...(scopeRootId === null ? {} : { rootId: scopeRootId }),
+                  },
+                  presentation: 'run' as const,
+                  recordInTimeline: false,
+                },
+              },
+            },
+            children: renderTodoTreeItems({
+              nodes: node.children,
+              renderSummary: treeRenderSummary,
+              renderBody: treeRenderBody,
+              itemIdPrefix: 'todo-tree-item-',
+              itemUi: 'todo-tree-item',
+              childrenClassName: 'todo-tree-children',
+              defaultExpandedIds: expandedIds,
+              focusedItemId: treeFocusedItemId,
+              storyTargetPrefix: 'todo-tree-toggle-',
+              reorderIds: movableIds,
+              renderChildren: renderBranchTreeChildren,
+            }),
+          },
+        ];
+      }
 
       treeChildren.push({
         type: 'element',
@@ -3206,23 +3436,20 @@ function renderList({
             })
           : renderTodoTreeItems({
               nodes: tree,
-              renderSummary: (item) =>
-                renderTreeItemSummary(representation, item, false),
-              renderBody: (item) =>
-                renderTreeItemBody(representation, item, false),
+              renderSummary: treeRenderSummary,
+              renderBody: treeRenderBody,
               itemIdPrefix: 'todo-tree-item-',
               itemUi: 'todo-tree-item',
               childrenClassName: 'todo-tree-children',
-              defaultExpandedIds: new Set(
-                representation.data.items
-                  .map((it) => it.parentId)
-                  .filter((p): p is number => p !== null),
-              ),
-              focusedItemId: context.focusedTodoId ?? null,
+              defaultExpandedIds: expandedIds,
+              focusedItemId: treeFocusedItemId,
               storyTargetPrefix: 'todo-tree-toggle-',
               reorderIds: canReorderRoots
                 ? new Set(representation.data.activeRootIds)
                 : null,
+              ...(branchPrioritizeId === null
+                ? {}
+                : { renderChildren: renderBranchTreeChildren }),
             }),
       });
     }
@@ -3317,7 +3544,7 @@ function renderList({
     widgetHelp: {
       title: 'Todo app',
       body: [
-        'The easiest and most effective planning app. Prioritize root tasks by dragging and dropping, pick branch winners, create or edit todos with AI, and copy structured plans into your prompts.',
+        'The easiest and most effective planning app. Prioritize root tasks and branch children by dragging and dropping, pick branch winners, create or edit todos with AI, and copy structured plans into your prompts.',
       ],
       stories: [
         {
@@ -3339,7 +3566,7 @@ function renderList({
           id: 'todo-duel-prioritize',
           title: 'Prioritize todos',
           description:
-            'Pick branch winners and drag root tasks into priority order.',
+            'Pick branch winners and drag root tasks or branch children into priority order.',
           pluginAlias: representation.meta.command,
           iconUrl: '/plugin-icons/todo/commands__list__renderers__list.svg',
         },

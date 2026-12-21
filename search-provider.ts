@@ -210,6 +210,10 @@ export function todoSearchProviders({
                   prioritizing: listResult.prioritizing,
                   orderRevision: listResult.orderRevision,
                   activeRootIds: listResult.activeRootIds,
+                  prioritizingBranchId: listResult.prioritizingBranchId,
+                  branchOrderRevision: listResult.branchOrderRevision,
+                  branchActiveChildIds: listResult.branchActiveChildIds,
+                  branchPinnedId: listResult.branchPinnedId,
                   items: listResult.items,
                 })
               : createListRepresentation({
@@ -226,6 +230,10 @@ export function todoSearchProviders({
                   prioritizing: false,
                   orderRevision: '',
                   activeRootIds: [],
+                  prioritizingBranchId: null,
+                  branchOrderRevision: '',
+                  branchActiveChildIds: [],
+                  branchPinnedId: null,
                   items: [],
                 });
 

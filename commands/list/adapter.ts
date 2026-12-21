@@ -51,6 +51,10 @@ function listRepresentation(
     prioritizing: data?.prioritizing ?? false,
     orderRevision: data?.orderRevision ?? '',
     activeRootIds: data?.activeRootIds ?? [],
+    prioritizingBranchId: data?.prioritizingBranchId ?? null,
+    branchOrderRevision: data?.branchOrderRevision ?? '',
+    branchActiveChildIds: data?.branchActiveChildIds ?? [],
+    branchPinnedId: data?.branchPinnedId ?? null,
     items: data?.items ?? [],
   });
 }

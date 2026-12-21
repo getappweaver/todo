@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 
 import { getRootOrderSnapshot } from '../../db/root-order';
+import { getChildOrderSnapshot } from '../../db/sibling-order';
 import type { Todo } from '../../types/todos';
 
 import {
@@ -174,6 +175,10 @@ export type ListCommandResult =
       prioritizing: boolean;
       orderRevision: string;
       activeRootIds: number[];
+      prioritizingBranchId: number | null;
+      branchOrderRevision: string;
+      branchActiveChildIds: number[];
+      branchPinnedId: number | null;
       items: Array<{
         id: number;
         parentId: number | null;
@@ -314,6 +319,10 @@ export function handleListCommand(params: {
   const level = parseOptionalInteger(params.options.level);
   const prioritize = parseOptionalBoolean(params.options.prioritize);
 
+  const prioritizeBranch = parseOptionalInteger(
+    params.options.prioritizeBranch,
+  );
+
   const parsedFilters = filters?.map((filter) =>
     ListStatusFilterSchema.safeParse(filter),
   );
@@ -442,6 +451,29 @@ export function handleListCommand(params: {
   const view = flat || level !== null ? 'flat' : 'tree';
   const prioritizing = prioritize && rootId === null && view === 'tree';
 
+  // Branch prioritization reorders one branch's active children in place.
+  // The stored winner stays pinned first and is excluded from reordering.
+  let prioritizingBranchId: number | null = null;
+  let branchOrderRevision = '';
+  let branchActiveChildIds: number[] = [];
+  let branchPinnedId: number | null = null;
+
+  if (
+    prioritizeBranch !== null &&
+    view === 'tree' &&
+    !championOnly &&
+    todos.some((todo) => todo.id === prioritizeBranch)
+  ) {
+    const snapshot = getChildOrderSnapshot(params.db, prioritizeBranch);
+
+    if (snapshot.activeIds.length >= 2) {
+      prioritizingBranchId = prioritizeBranch;
+      branchOrderRevision = snapshot.orderRevision;
+      branchActiveChildIds = snapshot.activeIds;
+      branchPinnedId = snapshot.pinnedId;
+    }
+  }
+
   return {
     type: 'success',
     scope,
@@ -451,6 +483,10 @@ export function handleListCommand(params: {
     prioritizing,
     orderRevision: rootOrder.orderRevision,
     activeRootIds: rootOrder.activeRootIds,
+    prioritizingBranchId,
+    branchOrderRevision,
+    branchActiveChildIds,
+    branchPinnedId,
     items: todos.map((todo: Todo) => ({
       id: todo.id,
       parentId:

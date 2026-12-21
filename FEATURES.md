@@ -66,7 +66,10 @@ and [revise](commands/revise/definition.ts).
 
 Click **Prioritize** in the web list to review any changed branch winners
 ("Pick" / "Keep") and then drag root tasks using the `⠿` handle into your
-desired priority order. Click **Done Prioritize** when finished.
+desired priority order. Click **Done Prioritize** when finished. For a single
+branch, open its row menu and choose **Prioritize this branch…** to drag its
+children (or move them with ↑/↓) in place; the branch winner stays pinned
+first and is excluded from reordering.
 
 Implementation: [order command](commands/order/definition.ts) and [pick command](commands/duel/definition.ts).
 Background: [duel design and implementation history](docs/TODO_DUEL_IMPLEMENTATION_PLAN.md).

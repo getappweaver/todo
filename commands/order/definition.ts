@@ -37,6 +37,20 @@ export const orderDefinition = (
       multiple: true,
     },
     {
+      name: 'rootId',
+      summary:
+        'List scope to restore after a web reorder. Omit to restore the whole list.',
+      flag: '--root-id',
+      kind: 'integer',
+    },
+    {
+      name: 'prioritizeBranch',
+      summary:
+        'Branch to keep prioritizing after a web reorder (web return only).',
+      flag: '--prioritize-branch',
+      kind: 'integer',
+    },
+    {
       name: 'status',
       summary: `Filter by status: ${formatListStatusFilterChoices()}.`,
       flag: '--status',

@@ -248,6 +248,14 @@ function renderList(props: {
       prioritizing: snapshot.type === 'empty' ? false : snapshot.prioritizing,
       orderRevision: snapshot.type === 'empty' ? '' : snapshot.orderRevision,
       activeRootIds: snapshot.type === 'empty' ? [] : snapshot.activeRootIds,
+      prioritizingBranchId:
+        snapshot.type === 'empty' ? null : snapshot.prioritizingBranchId,
+      branchOrderRevision:
+        snapshot.type === 'empty' ? '' : snapshot.branchOrderRevision,
+      branchActiveChildIds:
+        snapshot.type === 'empty' ? [] : snapshot.branchActiveChildIds,
+      branchPinnedId:
+        snapshot.type === 'empty' ? null : snapshot.branchPinnedId,
       items: snapshot.type === 'empty' ? [] : snapshot.items,
     });
 

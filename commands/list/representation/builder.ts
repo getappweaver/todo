@@ -16,6 +16,10 @@ export function createListRepresentation(params: {
   prioritizing: boolean;
   orderRevision: string;
   activeRootIds: number[];
+  prioritizingBranchId: number | null;
+  branchOrderRevision: string;
+  branchActiveChildIds: number[];
+  branchPinnedId: number | null;
   items: z.input<typeof ListItemSchema>[];
 }): ListRepresentation {
   return {
@@ -34,6 +38,10 @@ export function createListRepresentation(params: {
       prioritizing: params.prioritizing,
       orderRevision: params.orderRevision,
       activeRootIds: params.activeRootIds,
+      prioritizingBranchId: params.prioritizingBranchId,
+      branchOrderRevision: params.branchOrderRevision,
+      branchActiveChildIds: params.branchActiveChildIds,
+      branchPinnedId: params.branchPinnedId,
       items: params.items.map((item) => ListItemSchema.parse(item)),
     },
   };

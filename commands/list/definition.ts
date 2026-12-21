@@ -59,6 +59,13 @@ export const listDefinition = (
       flag: '--prioritize',
       kind: 'boolean',
     },
+    {
+      name: 'prioritizeBranch',
+      summary:
+        'Render this branch with drag handles and move buttons for its active children. The branch winner stays first.',
+      flag: '--prioritize-branch',
+      kind: 'integer',
+    },
   ],
   examples: [
     `${prefix}${alias} list`,

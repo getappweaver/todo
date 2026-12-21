@@ -42,6 +42,14 @@ export const ListDataSchema = z.object({
   prioritizing: z.boolean().default(false),
   orderRevision: z.string().default(''),
   activeRootIds: z.array(z.number().int().positive()).default([]),
+  /** Branch whose active children are being reordered in-place, if any. */
+  prioritizingBranchId: z.number().int().positive().nullable().default(null),
+  /** Child-order revision for `prioritizingBranchId` ('' when not prioritizing a branch). */
+  branchOrderRevision: z.string().default(''),
+  /** Active child IDs of the prioritized branch in displayed order (winner first). */
+  branchActiveChildIds: z.array(z.number().int().positive()).default([]),
+  /** Stored branch winner pinned first; excluded from reordering. */
+  branchPinnedId: z.number().int().positive().nullable().default(null),
   items: z.array(ListItemSchema),
 });
 
