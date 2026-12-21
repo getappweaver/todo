@@ -1826,45 +1826,13 @@ function needsPrioritization(representation: ListRepresentation): boolean {
 function buildPrioritizeButton(
   representation: ListRepresentation,
 ): WebNode | null {
-  const branchId = representation.data.prioritizingBranchId;
-
-  if (branchId !== null && !representation.data.prioritizing) {
-    const branchTitle =
-      representation.data.items.find((item) => item.id === branchId)?.text ??
-      `#${branchId}`;
-
-    const pinnedId = representation.data.branchPinnedId;
-
-    return {
-      type: 'element',
-      tag: 'row',
-      props: { gap: 'sm', itemAlign: 'center' },
-      children: [
-        {
-          type: 'element',
-          tag: 'button',
-          props: {
-            label: 'Done Prioritize',
-            className: 'todo-new-root-button',
-            storyTargetId: 'todo-prioritize-branch-done',
-            action: donePrioritizeAction(representation),
-          },
-        },
-        {
-          type: 'element',
-          tag: 'text',
-          props: { tone: 'muted', size: 'sm' },
-          children: [
-            {
-              type: 'text',
-              value: `Prioritizing children of ${branchTitle} — drag or use ↑ ↓.${
-                pinnedId === null ? '' : ` Winner #${pinnedId} stays first.`
-              }`,
-            },
-          ],
-        },
-      ],
-    };
+  // In branch-prioritize mode the Done button renders inside the branch
+  // (see renderBranchTreeChildren), not at the top of the list.
+  if (
+    representation.data.prioritizingBranchId !== null &&
+    !representation.data.prioritizing
+  ) {
+    return null;
   }
 
   if (representation.data.prioritizing) {
@@ -3418,6 +3386,23 @@ function renderList({
         const scopeRootId = representation.data.scope?.rootId ?? null;
 
         return [
+          {
+            type: 'element' as const,
+            tag: 'row' as const,
+            props: { gap: 'xs' as const, itemAlign: 'center' as const },
+            children: [
+              {
+                type: 'element' as const,
+                tag: 'button' as const,
+                props: {
+                  label: 'Done Prioritize',
+                  className: 'todo-new-root-button',
+                  storyTargetId: 'todo-prioritize-branch-done',
+                  action: donePrioritizeAction(representation),
+                },
+              },
+            ],
+          },
           {
             type: 'element' as const,
             tag: 'tree' as const,
