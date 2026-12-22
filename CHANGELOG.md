@@ -4,9 +4,13 @@ All notable changes for each version are listed under the corresponding `v*.*.*`
 Tags and this file are updated by the post-commit hook when you commit with `--patch`, `--minor`, or `--major` (see CONTRIBUTING.md).
 You can also run `bun run release:changelog` to rewrite this file from tags.
 
+## [v7.7.2] - 2026-12-22
+
+- chore: derive Todo branch activity internally (0e1eee8)
+
 ## [v7.7.1] - 2026-12-21
 
-- fix: prioritize branch button layout (23f10db)
+- fix: prioritize branch button layout (f82fa16)
 
 ## [v7.7.0] - 2026-12-21
 

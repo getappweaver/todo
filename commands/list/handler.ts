@@ -1,5 +1,9 @@
 import type { Database } from 'bun:sqlite';
 
+import {
+  rollUpBranchActivity,
+  type BranchActivity,
+} from '../../db/branch-activity';
 import { getRootOrderSnapshot } from '../../db/root-order';
 import { getChildOrderSnapshot } from '../../db/sibling-order';
 import type { Todo } from '../../types/todos';
@@ -184,6 +188,7 @@ export type ListCommandResult =
         parentId: number | null;
         text: string;
         status: Todo['status'];
+        branchActivity: BranchActivity | null;
         description: string | null;
         depth: number;
         isChampion: boolean;
@@ -365,6 +370,8 @@ export function handleListCommand(params: {
   const statusFilters = parsedFilters?.map((filter) => filter.data) as
     ListStatusFilter[] | undefined;
 
+  const branchActivity = rollUpBranchActivity(todos);
+
   if (!statusFilters) {
     todos = todos.filter(isActiveListTodo);
   } else if (!statusFilters.includes('all')) {
@@ -493,6 +500,7 @@ export function handleListCommand(params: {
         rootId !== null && todo.id === rootId ? null : (todo.parent_id ?? null),
       text: todo.todo,
       status: todo.status,
+      branchActivity: branchActivity.get(todo.id) ?? null,
       description: todo.description,
       depth:
         rootId !== null && todo.id === rootId

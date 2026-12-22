@@ -9,6 +9,7 @@ export const ListItemSchema = z.object({
   parentId: z.number().int().positive().nullable(),
   text: z.string().min(1),
   status: ListStatusSchema,
+  branchActivity: z.enum(['pending', 'in_progress']).nullable().optional(),
   description: z.string().nullable(),
   depth: z.number().int().nonnegative(),
   isChampion: z.boolean().default(false),
