@@ -23,9 +23,12 @@ import type { TodoCommandAdapterParams } from '../types/adapter-params';
 const modeLabels: Record<AttachmentMode, string> = {
   wait_for_review: 'Wait for review',
   keep_working: 'Keep working',
-  allow_status_updates: 'Allow status updates (recommended)',
-  review_completion_and_deletion: 'Review completion and deletion',
+  allow_status_updates: 'Allow status updates',
+  review_completion_and_deletion:
+    'Review completion and deletion (recommended)',
 };
+
+const defaultAttachmentMode: AttachmentMode = 'review_completion_and_deletion';
 
 const pendingAssignments = new Set<number>();
 
@@ -595,7 +598,7 @@ function buildNewSessionFormNodes({
         },
         select({
           name: 'mode',
-          value: state.mode ?? 'allow_status_updates',
+          value: state.mode ?? defaultAttachmentMode,
           choices: modeLabels,
         }),
         {
@@ -849,7 +852,7 @@ async function renderAssignmentModal({
         : []),
       select({
         name: 'mode',
-        value: attachment?.mode ?? 'allow_status_updates',
+        value: attachment?.mode ?? defaultAttachmentMode,
         choices: modeLabels,
       }),
       {
@@ -1005,7 +1008,7 @@ async function renderAssignmentModal({
             children: [
               select({
                 name: 'mode',
-                value: currentMode ?? 'allow_status_updates',
+                value: currentMode ?? defaultAttachmentMode,
                 choices: modeLabels,
               }),
               {

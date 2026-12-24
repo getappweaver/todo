@@ -61,16 +61,16 @@ Create and update operations can be stored as **drafts** so you can review befor
 ## Session attachments
 
 Open a Todo's row menu and choose **Session attachment…**. Pick an AppWeaver
-session and confirm the preselected **Allow status updates** mode, or choose a
-different mode, then click **Attach to a session**. The same dialog lets you
+session and confirm the preselected **Review completion and deletion** mode, or
+choose a different mode, then click **Attach to a session**. The same dialog lets you
 open the session, change the mode, or detach it; when the session is attached
 to more than one item, the dialog also lists those items with per-item mode
 and detach controls. The session picker shows up to
 100 recent sessions in the active workspace. For an older session, use
 `/todo assignment <id> --session <session_id> --mode <mode>`.
 
-Choose **Review completion and deletion** (`review_completion_and_deletion`)
-to let the agent add subtasks anywhere in the attached branch and edit
+The recommended **Review completion and deletion** (`review_completion_and_deletion`)
+mode lets the agent add subtasks anywhere in the attached branch and edit
 descendants directly, including changing them to Pending or In progress. Marking
 any item Done, deleting any item, or changing the attached item itself creates a
 review draft. If one request combines edits with marking an item Done, the

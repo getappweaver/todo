@@ -4,9 +4,13 @@ All notable changes for each version are listed under the corresponding `v*.*.*`
 Tags and this file are updated by the post-commit hook when you commit with `--patch`, `--minor`, or `--major` (see CONTRIBUTING.md).
 You can also run `bun run release:changelog` to rewrite this file from tags.
 
+## [v7.7.3] - 2026-12-24
+
+- fix: made `Review completion and deletion` the default mode (cf8f4c4)
+
 ## [v7.7.2] - 2026-12-22
 
-- chore: derive Todo branch activity internally (0e1eee8)
+- chore: derive Todo branch activity internally (e3792c8)
 
 ## [v7.7.1] - 2026-12-21
 
