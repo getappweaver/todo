@@ -606,8 +606,9 @@ function buildNewSessionFormNodes({
           tag: 'textArea' as const,
           props: {
             formFieldName: 'prompt',
+            fileSuggestions: true,
             ariaLabel: 'Initial prompt',
-            inputPlaceholder: 'Initial prompt',
+            inputPlaceholder: 'Initial prompt (type @ to reference a file)',
             value: state.prompt,
           },
         },
@@ -1016,8 +1017,9 @@ async function renderAssignmentModal({
                 tag: 'textArea' as const,
                 props: {
                   formFieldName: 'prompt',
+                  fileSuggestions: true,
                   ariaLabel: 'Prompt',
-                  inputPlaceholder: 'Prompt',
+                  inputPlaceholder: 'Prompt (type @ to reference a file)',
                   value: currentPrompt,
                 },
               },

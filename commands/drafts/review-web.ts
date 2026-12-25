@@ -6,6 +6,8 @@ import { getDraft } from '../../db/drafts';
 import { getTodo } from '../../db/todos';
 import { formatDraftDetail } from '../../output/draft/format';
 
+import { todoDraftDecisionActions } from './review-actions';
+
 export function renderDraftResource({
   db,
   alias,
@@ -15,7 +17,7 @@ export function renderDraftResource({
   alias: string;
   resourceId: string;
 }) {
-  const [rawId, group] = resourceId.split(':');
+  const [rawId] = resourceId.split(':');
   const id = Number(rawId);
 
   const draft =
@@ -23,8 +25,6 @@ export function renderDraftResource({
 
   const pending =
     draft && resourceId === `${draft.id}:${draft.sessionId}` ? draft : null;
-
-  const title = pending ? `Review Todo draft #${id}` : 'Todo draft';
 
   const view: WebNodeRoot = {
     kind: 'ui',
@@ -56,24 +56,13 @@ export function renderDraftResource({
             {
               type: 'element',
               tag: 'row',
-              children: (['accept', 'decline'] as const).map((verb) => ({
-                type: 'element',
-                tag: 'button',
-                props: {
-                  label: verb === 'accept' ? 'Accept' : 'Decline',
-                  action: {
-                    type: 'command',
-                    command: alias,
-                    subcommand: verb,
-                    arguments:
-                      verb === 'accept' ? { target: String(id) } : { id },
-                    options: { draft_ref: group },
-                    surface: 'modal',
-                    modalTitle: title,
-                    recordInTimeline: false,
-                  },
-                },
-              })),
+              children: todoDraftDecisionActions(alias, pending).map(
+                (props) => ({
+                  type: 'element',
+                  tag: 'button',
+                  props,
+                }),
+              ),
             },
           ],
         }

@@ -366,6 +366,7 @@ export async function executeTool(params: ExecuteToolProps): Promise<string> {
       db: params.db,
       publisher: params.notifications,
       providerId: todoResourceProviderId,
+      alias: params.alias,
       id,
     });
 

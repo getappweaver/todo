@@ -1,11 +1,11 @@
 {
   "name": "appweaver-todo-plugin",
-  "version": "7.7.3",
+  "version": "7.8.0",
   "appweaver": {
     "title": "Todo app",
     "icon": "./commands/list/renderers/list.svg",
     "website": "https://github.com/getappweaver/todo",
-    "coreApiVersion": "^15.22.0",
+    "coreApiVersion": "^15.31.0",
     "capabilities": {
       "provides": [
         {

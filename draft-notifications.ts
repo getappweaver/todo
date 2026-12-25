@@ -5,8 +5,11 @@ import type { NotificationPublisher } from '@src/core/notifications';
 import { log } from '@src/logger';
 import type { WebAction } from '@src/web/ui-schema';
 
+import { todoDraftDecisionActions } from './commands/drafts/review-actions';
 import { getDraft } from './db/drafts';
 import { publishTodoItemChange } from './db/live-status';
+import { getTodo } from './db/todos';
+import { formatDraftNotice } from './output/draft/notice';
 import todoPackage from './package.json';
 
 export const todoResourceProviderId = `${todoPackage.name}/resource-view/v1`;
@@ -45,6 +48,7 @@ type PublishDraftNoticeProps = {
   db: Database;
   publisher: NotificationPublisher | undefined;
   providerId: string;
+  alias: string;
   id: number;
 };
 
@@ -52,6 +56,7 @@ export async function publishDraftNotice({
   db,
   publisher,
   providerId,
+  alias,
   id,
 }: PublishDraftNoticeProps): Promise<boolean> {
   const draft = getDraft(db, id);
@@ -67,15 +72,12 @@ export async function publishDraftNotice({
 
   try {
     await publisher.publish({
-      title: `Review Todo draft #${id}`,
-      body:
-        draft.kind === 'create'
-          ? draft.input.todo.slice(0, 2000)
-          : `Proposed ${draft.kind} for Todo #${target}`,
+      ...formatDraftNotice(draft, target === null ? null : getTodo(db, target)),
       action: {
         label: 'Review draft',
         address: todoDraftAddress(providerId, notice),
       },
+      actions: todoDraftDecisionActions(alias, draft),
       dedupeKey: noticeKey(notice),
       dismissible: false,
     });
