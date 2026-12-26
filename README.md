@@ -71,11 +71,13 @@ and detach controls. The session picker shows up to
 
 The recommended **Review completion and deletion** (`review_completion_and_deletion`)
 mode lets the agent add subtasks anywhere in the attached branch and edit
-descendants directly, including changing them to Pending or In progress. Marking
-any item Done, deleting any item, or changing the attached item itself creates a
-review draft. If one request combines edits with marking an item Done, the
-whole request goes to review. The tool returns the draft ID without waiting;
-unrelated work can continue while you review it.
+descendants directly, including changing them to Pending or In progress. The
+attached item itself can go from Pending to In progress with a status-only
+update, without a draft or review notification. Marking any item Done, deleting
+any item, or making another change to the attached item creates a review draft.
+If one request combines edits with marking an item Done, the whole request goes
+to review. The tool returns the draft ID without waiting; unrelated work can
+continue while you review it.
 
 Use **Assign a new session** to choose backend (OpenCode or any installed ACP
 profile), model source (for OpenCode), model, attachment mode, and initial

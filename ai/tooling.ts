@@ -195,8 +195,10 @@ function isStatusOnlyUpdate(input: Record<string, unknown>): boolean {
  * - allow_status_updates: status-only updates inside the subtree.
  * - keep_working: create (under a subtree parent), update, and delete
  *   inside the subtree.
- * - review_completion_and_deletion: create in the subtree and edit descendants,
- *   but require review for Done, deletes, and changes to the attached item.
+ * - review_completion_and_deletion: create in the subtree, edit descendants
+ *   without marking them Done, and start the attached item with a status-only
+ *   Pending → In progress update. Other changes to the attached item and all
+ *   deletions require review.
  */
 export function resolveDirectApply(
   props: ResolveDirectApplyProps,
@@ -245,12 +247,16 @@ export function resolveDirectApply(
       return attachment;
     }
 
-    if (
-      attachment.mode === 'review_completion_and_deletion' &&
-      targetId !== attachment.todoId &&
-      call.input.status !== 'done'
-    ) {
-      return attachment;
+    if (attachment.mode === 'review_completion_and_deletion') {
+      if (targetId !== attachment.todoId) {
+        return call.input.status !== 'done' ? attachment : null;
+      }
+
+      return call.input.status === 'in_progress' &&
+        isStatusOnlyUpdate(call.input) &&
+        getTodo(db, targetId)?.status === 'pending'
+        ? attachment
+        : null;
     }
 
     if (
@@ -335,7 +341,7 @@ The user reviews drafts from the notification inbox. If a notification cannot be
 Attachment modes:
 - When this session is attached to one or more Todos (each with its own mode), include your AppWeaver session ID from the runtime context as a top-level \`"sessionId"\` field in mutating tool JSON: \`{"sessionId":"ses_...","input":{...},"original_prompt":"..."}\`.
 - Status-only updates inside an \`allow_status_updates\` attachment's subtree and create/update/delete inside a \`keep_working\` attachment's subtree may then be applied directly under that attachment's mode; the output says so and there is no draft to accept. Relay it verbatim.
-- Under \`review_completion_and_deletion\`, create subtasks directly under the attached item or its descendants and update descendants directly unless marking them Done. Completion, deletion, and changes to the attached item require drafts. Draft calls return immediately: continue unrelated work, but don't assume the draft was approved.
+- Under \`review_completion_and_deletion\`, create subtasks directly under the attached item or its descendants, update descendants directly unless marking them Done, and change the attached item from Pending to In progress directly with a status-only update. Completion, deletion, and all other changes to the attached item require drafts. Draft calls return immediately: continue unrelated work, but don't assume the draft was approved.
 - Everything else (outside every attached subtree, mixed-field updates under \`allow_status_updates\`, unattached sessions, \`wait_for_review\`) still creates a draft for the user to review.
 
 List policy:

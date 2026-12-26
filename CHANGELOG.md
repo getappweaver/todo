@@ -4,9 +4,13 @@ All notable changes for each version are listed under the corresponding `v*.*.*`
 Tags and this file are updated by the post-commit hook when you commit with `--patch`, `--minor`, or `--major` (see CONTRIBUTING.md).
 You can also run `bun run release:changelog` to rewrite this file from tags.
 
+## [v7.8.1] - 2026-12-26
+
+- fix: allow attached todos to start without review (#584) (04707f2)
+
 ## [v7.8.0] - 2026-12-26
 
-- feat: add Todo inbox decisions and prompt file suggestions (166968f)
+- feat: add Todo inbox decisions and prompt file suggestions (50930bf)
 
 ## [v7.7.3] - 2026-12-24
 

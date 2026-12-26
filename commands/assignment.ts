@@ -209,7 +209,7 @@ function buildAttachmentPrompt({
     '- wait_for_review: propose every change as a draft and wait for user approval.',
     '- keep_working: apply todo changes directly inside this item’s subtree (creates need a parent inside it); changes outside still go through drafts.',
     '- allow_status_updates: change status directly on this item and its approved descendants; everything else still goes through drafts.',
-    '- review_completion_and_deletion: add subtasks anywhere inside this branch and edit descendants directly except when marking them Done. Deletion, marking Done, and changes to this attached item require drafts. Continue unrelated work after proposing a draft; wait before taking actions that depend on its approval.',
+    '- review_completion_and_deletion: add subtasks anywhere inside this branch and edit descendants directly except when marking them Done. Change this attached item from pending to in_progress directly with a status-only update. Deletion, marking Done, and all other changes to this attached item require drafts. Continue unrelated work after proposing a draft; wait before taking actions that depend on its approval.',
     '',
     'You cannot detach, change the mode, move items (delete+create only, via draft), or start new sessions — those are user-only.',
     '',
