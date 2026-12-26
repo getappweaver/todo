@@ -32,6 +32,7 @@ The inventory is not yet consumed by the landing generator.
 | `/todo add <text> --status <pending\|in_progress\|done>` | Add a todo with an initial status (default pending) |
 | `/todo list [pending\|done\|all]` | List todos as a tree (default: pending and in progress) |
 | `/todo list --flat` | Flat list of todos |
+| `/todo list --has-attachment` | Show only todos with a direct session attachment |
 | `/todo show <id>` | Show todo detail |
 | `/todo assignment <id>` | View or manage the Todo's session attachment |
 | `/todo done <id>` | Mark todo done (cascades to children) |
@@ -119,6 +120,8 @@ attached item **done** detaches only that item from its session. Agent review be
 - **done** — completed (and descendants when using `done`)
 
 `/todo list` with no argument shows pending and in progress. Use `/todo list done` or `/todo list all` for other views.
+
+`/todo list --has-attachment`, or **Show only session attachments** under **View Options** in the web list, shows only todos with a direct session attachment (the 🔗 items). Like **Show only champions**, ancestor rows are retained in the tree view so attached items keep their branch context; the status filter still applies first.
 
 Live web lists fetch up to 16 rows at a time via the
 [widget fragments API](../../docs/WEB_RENDERER.md#widget-fragment-transport).

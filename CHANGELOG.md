@@ -4,9 +4,13 @@ All notable changes for each version are listed under the corresponding `v*.*.*`
 Tags and this file are updated by the post-commit hook when you commit with `--patch`, `--minor`, or `--major` (see CONTRIBUTING.md).
 You can also run `bun run release:changelog` to rewrite this file from tags.
 
+## [v7.9.0] - 2026-12-26
+
+- feat: add session attachment filter and keep status filters visible (#583) (6692b22)
+
 ## [v7.8.1] - 2026-12-26
 
-- fix: allow attached todos to start without review (#584) (04707f2)
+- fix: allow attached todos to start without review (#584) (ea4dec5)
 
 ## [v7.8.0] - 2026-12-26
 

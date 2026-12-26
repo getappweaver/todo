@@ -65,6 +65,12 @@ export const orderDefinition = (
       kind: 'boolean',
     },
     {
+      name: 'hasAttachment',
+      summary: 'Show only todos with a session attachment.',
+      flag: '--has-attachment',
+      kind: 'boolean',
+    },
+    {
       name: 'desc',
       summary: 'Include descriptions.',
       flag: '--desc',

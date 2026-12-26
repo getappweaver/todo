@@ -42,6 +42,12 @@ export const listDefinition = (
       kind: 'boolean',
     },
     {
+      name: 'hasAttachment',
+      summary: 'Show only todos with a session attachment.',
+      flag: '--has-attachment',
+      kind: 'boolean',
+    },
+    {
       name: 'desc',
       summary: 'Include descriptions.',
       flag: '--desc',
@@ -73,6 +79,7 @@ export const listDefinition = (
     `${prefix}${alias} list --status pending --status done`,
     `${prefix}${alias} list 12 --status done --flat`,
     `${prefix}${alias} list --champion --flat`,
+    `${prefix}${alias} list --has-attachment`,
   ],
   webWidget: {
     placement: 'header',

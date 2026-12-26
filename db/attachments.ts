@@ -107,6 +107,18 @@ export function getTodoAttachment(
     .get(todoId);
 }
 
+/** IDs of todos with a direct session attachment. */
+export function getAttachedTodoIds(db: Database): Set<number> {
+  return new Set(
+    db
+      .query<{ todoId: number }, []>(
+        'SELECT todo_id AS todoId FROM todo_attachments',
+      )
+      .all()
+      .map((row) => row.todoId),
+  );
+}
+
 export function getTodoAttachmentsBySession(
   db: Database,
   sessionId: string,

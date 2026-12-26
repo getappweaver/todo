@@ -121,6 +121,8 @@ const todoListStylesheet = {
     }
 
     .web-stack.todo-list-root {
+      display: flex;
+      flex-direction: column;
       width: 100%;
       max-width: 52rem;
     }
@@ -356,9 +358,18 @@ const todoListStylesheet = {
     }
 
     .web-stack.todo-status-filter-panel {
+      position: sticky;
+      top: 0;
+      z-index: var(--z-sticky-local);
+      flex-shrink: 0;
       padding: 0.65rem;
       border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
       background: color-mix(in srgb, var(--color-surface-alt) 94%, var(--color-warning) 6%);
+      box-shadow: 0 6px 10px -4px var(--color-panel-shadow);
+    }
+
+    :host(.web-ui-shadow-host--timeline) .web-stack.todo-status-filter-panel {
+      top: 2.55rem;
     }
 
     .web-text.todo-status-filter-label {
@@ -754,6 +765,11 @@ function buildStatusFilterPanel(
             representation,
             optionName: 'champion',
             label: 'Show only champions',
+          }),
+          booleanFilterChoiceNode({
+            representation,
+            optionName: 'hasAttachment',
+            label: 'Show only session attachments',
           }),
           booleanFilterChoiceNode({
             representation,
@@ -1469,7 +1485,10 @@ function buildInlineTodoMoveForm(
 }
 
 function buildEmptyTodoListPrompt(representation: ListRepresentation): WebNode {
-  const filtered = hasExplicitStatusFilter(representation);
+  const filtered =
+    hasExplicitStatusFilter(representation) ||
+    representation.data.listInvocation.options.champion === true ||
+    representation.data.listInvocation.options.hasAttachment === true;
 
   return {
     type: 'element',
@@ -2033,6 +2052,7 @@ function renderTodoRowActionsMenu(
     item.status !== 'done' &&
     representation.data.view === 'tree' &&
     representation.data.listInvocation.options.champion !== true &&
+    representation.data.listInvocation.options.hasAttachment !== true &&
     !hasExplicitStatusFilter(representation)
       ? representation.data.items.filter(
           (sibling) =>
@@ -2060,6 +2080,7 @@ function renderTodoRowActionsMenu(
     item.status !== 'done' &&
     representation.data.view === 'tree' &&
     representation.data.listInvocation.options.champion !== true &&
+    representation.data.listInvocation.options.hasAttachment !== true &&
     !hasExplicitStatusFilter(representation) &&
     representation.data.prioritizingBranchId !== item.id &&
     representation.data.items.filter(
@@ -3231,7 +3252,8 @@ function renderList({
     inlinePicker:
       snapshot.data.view === 'tree' &&
       !!context.readChampionScope &&
-      snapshot.data.listInvocation.options.champion !== true,
+      snapshot.data.listInvocation.options.champion !== true &&
+      snapshot.data.listInvocation.options.hasAttachment !== true,
     ...(context.hasDirectAttachment
       ? { hasDirectAttachment: context.hasDirectAttachment }
       : {}),
@@ -3262,6 +3284,15 @@ function renderList({
   const attachmentAction = attachedTodoToolbarAction(
     representation,
     context.attachedTodoIds ?? [],
+  );
+
+  treeChildren.push(
+    buildStatusFilterPanel(
+      representation,
+      representation.data.view === 'tree' &&
+        (representation.data.items.length > 0 ||
+          !hasExplicitStatusFilter(representation)),
+    ),
   );
 
   if (!fragmentRead && context.scopeNotice) {
@@ -3304,15 +3335,6 @@ function renderList({
   if (prioritizeButton !== null) {
     treeChildren.push(prioritizeButton);
   }
-
-  treeChildren.push(
-    buildStatusFilterPanel(
-      representation,
-      representation.data.view === 'tree' &&
-        (representation.data.items.length > 0 ||
-          !hasExplicitStatusFilter(representation)),
-    ),
-  );
 
   if (representation.data.view === 'tree') {
     const tree = buildTodoTree({
@@ -3510,7 +3532,9 @@ function renderList({
               viewKey,
               readBranchList: context.readList ?? null,
               readChampionScope:
-                representation.data.listInvocation.options.champion === true
+                representation.data.listInvocation.options.champion === true ||
+                representation.data.listInvocation.options.hasAttachment ===
+                  true
                   ? undefined
                   : context.readChampionScope,
               refreshInBranch:
@@ -3519,6 +3543,8 @@ function renderList({
                 !statuses.includes('done') &&
                 !hasExplicitStatusFilter(representation) &&
                 representation.data.listInvocation.options.champion !== true &&
+                representation.data.listInvocation.options.hasAttachment !==
+                  true &&
                 representation.data.listInvocation.options.level == null,
             })
           : renderTodoTreeItems({

@@ -93,6 +93,22 @@ Implementation: [list command](commands/list/definition.ts),
 [selection and ancestor retention](commands/list/handler.ts), and
 [web list](commands/list/renderers/web.ts).
 
+## Show only session attachments {#todo.filter-attachments}
+- Status: stable
+- Tags: tasks, filtering, session attachments
+- Surfaces: web, cli, dm
+- Showcase: none
+- Order: 41
+
+Focus the list on todos with a direct session attachment. In the normal tree
+view, ancestor rows are retained so attached tasks keep their branch context,
+mirroring “Show only champions”. Use “Show only session attachments” in the
+web list View Options or `/todo list --has-attachment`.
+
+Implementation: [list command](commands/list/definition.ts),
+[selection and ancestor retention](commands/list/handler.ts), and
+[web list](commands/list/renderers/web.ts).
+
 ## Focus on a branch {#todo.focus-branch}
 - Status: stable
 - Tags: tasks, focus, navigation

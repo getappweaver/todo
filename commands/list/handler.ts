@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
+import { getAttachedTodoIds } from '../../db/attachments';
 import {
   rollUpBranchActivity,
   type BranchActivity,
@@ -92,7 +93,7 @@ function parseOptionalFilters(value: unknown): string[] | null {
 }
 
 function getListUsage(prefix: string, alias: string): string {
-  return `${prefix}${alias} list [<id>] [--status ${formatListStatusFilterChoices()}] [--flat] [--champion] [--desc] [--level <n>]`;
+  return `${prefix}${alias} list [<id>] [--status ${formatListStatusFilterChoices()}] [--flat] [--champion] [--has-attachment] [--desc] [--level <n>]`;
 }
 
 function filterTodosWithTreeContext(
@@ -303,6 +304,65 @@ function priorityPromptForRoot(params: {
   return prompt;
 }
 
+type FilterTodosToMatchedProps = {
+  todos: Todo[];
+  matchedIds: Set<number>;
+  flat: boolean;
+  level: number | null;
+};
+
+/**
+ * Keep matched todos. In tree view, ancestors of matches are retained so
+ * matches keep their branch context; in flat (or level) view, matched
+ * ancestors are dropped instead of shown as extra structure.
+ */
+function filterTodosToMatched({
+  todos,
+  matchedIds,
+  flat,
+  level,
+}: FilterTodosToMatchedProps): Todo[] {
+  const wanted = new Set(matchedIds);
+  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+
+  if (!flat && level === null) {
+    for (const id of [...wanted]) {
+      let parentId = byId.get(id)?.parent_id ?? null;
+
+      while (parentId !== null && !wanted.has(parentId)) {
+        const parent = byId.get(parentId);
+
+        if (!parent) {
+          break;
+        }
+
+        wanted.add(parent.id);
+        parentId = parent.parent_id;
+      }
+    }
+  } else {
+    const ancestors = new Set<number>();
+
+    for (const id of [...wanted]) {
+      let parentId = byId.get(id)?.parent_id ?? null;
+
+      while (parentId !== null) {
+        if (wanted.has(parentId)) {
+          ancestors.add(parentId);
+        }
+
+        parentId = byId.get(parentId)?.parent_id ?? null;
+      }
+    }
+
+    for (const id of ancestors) {
+      wanted.delete(id);
+    }
+  }
+
+  return todos.filter((todo) => wanted.has(todo.id));
+}
+
 export function handleListCommand(params: {
   prefix: string;
   alias: string;
@@ -320,6 +380,7 @@ export function handleListCommand(params: {
   const filters = parseOptionalFilters(params.options.status);
   const flat = parseOptionalBoolean(params.options.flat);
   const championOnly = parseOptionalBoolean(params.options.champion);
+  const hasAttachmentOnly = parseOptionalBoolean(params.options.hasAttachment);
   const showDescriptions = parseOptionalBoolean(params.options.desc);
   const level = parseOptionalInteger(params.options.level);
   const prioritize = parseOptionalBoolean(params.options.prioritize);
@@ -392,55 +453,41 @@ export function handleListCommand(params: {
   });
 
   if (championOnly) {
-    const wanted = new Set<number>();
+    const matchedIds = new Set<number>();
 
     for (const todo of todos) {
       if (
         champions.championIds.has(todo.id) ||
         champions.priorityWinnerId === todo.id
       ) {
-        wanted.add(todo.id);
+        matchedIds.add(todo.id);
       }
     }
 
-    const byId = new Map(todos.map((todo) => [todo.id, todo]));
+    todos = filterTodosToMatched({
+      todos,
+      matchedIds,
+      flat,
+      level,
+    });
+  }
 
-    if (!flat && level === null) {
-      for (const id of [...wanted]) {
-        let parentId = byId.get(id)?.parent_id ?? null;
+  if (hasAttachmentOnly) {
+    const attachedIds = getAttachedTodoIds(params.db);
+    const matchedIds = new Set<number>();
 
-        while (parentId !== null && !wanted.has(parentId)) {
-          const parent = byId.get(parentId);
-
-          if (!parent) {
-            break;
-          }
-
-          wanted.add(parent.id);
-          parentId = parent.parent_id;
-        }
-      }
-    } else {
-      const ancestors = new Set<number>();
-
-      for (const id of [...wanted]) {
-        let parentId = byId.get(id)?.parent_id ?? null;
-
-        while (parentId !== null) {
-          if (wanted.has(parentId)) {
-            ancestors.add(parentId);
-          }
-
-          parentId = byId.get(parentId)?.parent_id ?? null;
-        }
-      }
-
-      for (const id of ancestors) {
-        wanted.delete(id);
+    for (const todo of todos) {
+      if (attachedIds.has(todo.id)) {
+        matchedIds.add(todo.id);
       }
     }
 
-    todos = todos.filter((todo) => wanted.has(todo.id));
+    todos = filterTodosToMatched({
+      todos,
+      matchedIds,
+      flat,
+      level,
+    });
   }
 
   if (todos.length === 0) {
@@ -469,6 +516,7 @@ export function handleListCommand(params: {
     prioritizeBranch !== null &&
     view === 'tree' &&
     !championOnly &&
+    !hasAttachmentOnly &&
     todos.some((todo) => todo.id === prioritizeBranch)
   ) {
     const snapshot = getChildOrderSnapshot(params.db, prioritizeBranch);
